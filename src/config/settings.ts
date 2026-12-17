@@ -1,9 +1,14 @@
 export const effects = ['gravity', 'repulsion', 'meteor', 'nebula'] as const
 export type EffectType = typeof effects[number]
 
+export const backgrounds = ['dark-dust', 'original'] as const
+export type Background = typeof backgrounds[number]
+
 export interface Settings {
+  background: Background
   speed: number
   density: number
+  starSize: number
   brightness: number
   milkyWay: number
   twinkle: number
@@ -11,12 +16,12 @@ export interface Settings {
 }
 
 export const defaults: Readonly<Settings> = Object.freeze({
-  speed: 0.15, density: 0.65, brightness: 0.75, milkyWay: 0.60, twinkle: 0.20, effect: 'gravity',
+  background: 'dark-dust', speed: 0.15, density: 0.65, starSize: 0.50, brightness: 0.75, milkyWay: 0.60, twinkle: 0.20, effect: 'gravity',
 })
 
 export const starSeed = 0x1b83cafe
 
-export const sliderKeys = ['speed', 'density', 'brightness', 'milkyWay', 'twinkle'] as const
+export const sliderKeys = ['speed', 'density', 'starSize', 'brightness', 'milkyWay', 'twinkle'] as const
 export type SliderKey = typeof sliderKeys[number]
 
 const storageKey = 'interactive-cosmos:settings'
@@ -32,6 +37,8 @@ export function validateSettings(value: unknown): Settings {
       settings[key] = Math.min(1, Math.max(0, candidate))
     }
   }
+  const background = backgrounds.find((candidate) => candidate === record.background)
+  if (background) settings.background = background
   const effect = effects.find((candidate) => candidate === record.effect)
   if (effect) settings.effect = effect
   return settings

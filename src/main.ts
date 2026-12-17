@@ -30,8 +30,8 @@ try {
   cosmos = new Cosmos(host, (message) => {
     contextStatus = message
     controls.showSkyStatus(contextStatus || panoramaStatus)
-  }, () => {
-    panoramaStatus = 'Milky Way image unavailable. Showing simulated stars.'
+  }, (unavailable) => {
+    panoramaStatus = unavailable ? 'Milky Way image unavailable. Showing simulated stars.' : ''
     controls.showSkyStatus(contextStatus || panoramaStatus)
   })
   mouse = new MouseInput(cosmos.canvas)

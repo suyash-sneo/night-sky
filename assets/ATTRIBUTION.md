@@ -14,3 +14,15 @@ magick /tmp/cosmos-original.jpg -resize 4096x2048 -strip -sampling-factor 4:4:4 
 ```
 
 Bundled file SHA-256 is `0ca7547cdc6c9b3d616da1970659232da70dc62a2dcafcb7c921fd15ade095b9`.
+
+## Dark dust
+
+Dark dust is a modified version of the bundled ESO/S. Brunier image. A 5 × 5 median filter suppresses small bright points while retaining dark dust lanes. A Gaussian blur with a 0.6-pixel standard deviation softens residual speckling. The renderer uses a lower exposure, a slightly cooler balance, and a deeper black point for this variant.
+
+```sh
+magick public/assets/milky-way.jpg \
+  -statistic Median 5x5 -virtual-pixel HorizontalTileEdge -blur 0x0.6 \
+  -strip -sampling-factor 4:4:4 -quality 89 public/assets/milky-way-dark-dust.jpg
+```
+
+Bundled Dark dust file SHA-256 is `2184ac519b0d742486ea0b6fbcd982c53dd1b005b206411b76f371cb6e41a62c`.

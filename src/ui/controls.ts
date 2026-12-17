@@ -1,5 +1,5 @@
 import {
-  defaults, effects, sliderKeys, type EffectType, type Settings, type SliderKey,
+  backgrounds, defaults, effects, sliderKeys, type Background, type EffectType, type Settings, type SliderKey,
 } from '../config/settings.ts'
 
 const icon = (body: string) =>
@@ -21,8 +21,9 @@ const icons = {
 }
 
 const sliderLabels: Record<SliderKey, string> = {
-  speed: 'Travel speed', density: 'Star density', brightness: 'Sky brightness', milkyWay: 'Milky Way', twinkle: 'Twinkling',
+  speed: 'Travel speed', density: 'Star density', starSize: 'Star size', brightness: 'Sky brightness', milkyWay: 'Milky Way', twinkle: 'Twinkling',
 }
+const backgroundLabels: Record<Background, string> = { 'dark-dust': 'Dark dust', original: 'Original' }
 const effectLabels: Record<EffectType, string> = {
   gravity: 'Gravity', repulsion: 'Repulsion', meteor: 'Meteor', nebula: 'Nebula',
 }
@@ -43,6 +44,7 @@ export class Controls {
   private readonly sliders = new Map<SliderKey, HTMLInputElement>()
   private readonly outputs = new Map<SliderKey, HTMLOutputElement>()
   private readonly radios = new Map<EffectType, HTMLInputElement>()
+  private readonly backgroundSelect: HTMLSelectElement
   private readonly pauseButton: HTMLButtonElement
   private readonly fullscreenButton: HTMLButtonElement
   private readonly skyStatus: HTMLElement
@@ -61,6 +63,12 @@ export class Controls {
 
       <div class="panel-section">
         <h2>Environment</h2>
+        <div class="background-control">
+          <label for="setting-background">Background</label>
+          <select id="setting-background">
+            ${backgrounds.map((background) => `<option value="${background}">${backgroundLabels[background]}</option>`).join('')}
+          </select>
+        </div>
         ${sliderKeys.map((key) => `
           <div class="slider-control">
             <label for="setting-${key}">${sliderLabels[key]}</label>
@@ -96,12 +104,19 @@ export class Controls {
         <p class="panel-status" role="status" data-status="sky" hidden></p>
         <p class="panel-status" role="status" data-status="display" hidden></p>
       </footer>`
+    this.backgroundSelect = this.panel.querySelector<HTMLSelectElement>('#setting-background')!
     this.pauseButton = this.panel.querySelector<HTMLButtonElement>('[data-action=pause]')!
     this.fullscreenButton = this.panel.querySelector<HTMLButtonElement>('[data-action=fullscreen]')!
     this.skyStatus = this.panel.querySelector<HTMLElement>('[data-status=sky]')!
     this.displayStatus = this.panel.querySelector<HTMLElement>('[data-status=display]')!
 
     const { signal } = this.abort
+    this.backgroundSelect.addEventListener('change', () => {
+      const background = backgrounds.find((option) => option === this.backgroundSelect.value)
+      if (!background) return
+      this.settings = { ...this.settings, background }
+      this.actions.change(this.settings)
+    }, { signal })
     for (const key of sliderKeys) {
       const input = this.panel.querySelector<HTMLInputElement>(`#setting-${key}`)!
       this.sliders.set(key, input)
@@ -153,6 +168,7 @@ export class Controls {
   }
 
   private refreshSettings() {
+    this.backgroundSelect.value = this.settings.background
     sliderKeys.forEach((key) => this.refreshSlider(key))
     this.radios.get(this.settings.effect)!.checked = true
   }

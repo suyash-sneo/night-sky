@@ -19,6 +19,44 @@ test('restored settings validate ranges, types and schema version', () => {
   assert.deepEqual(loadSettings(storage), defaults)
 })
 
+test('background selection persists and older settings adopt Dark dust', () => {
+  let record = JSON.stringify({ version: 1, settings: { speed: .31, twinkle: .52 } })
+  const storage = { getItem: () => record, setItem: (_, value) => { record = value } }
+  assert.equal(defaults.background, 'dark-dust')
+  assert.deepEqual(loadSettings(storage), { ...defaults, speed: .31, twinkle: .52 })
+  assert.equal(validateSettings({ background: 'unknown' }).background, 'dark-dust')
+  saveSettings(storage, { ...defaults, background: 'original' })
+  assert.equal(loadSettings(storage).background, 'original')
+})
+
+test('star size defaults to the midpoint and persists within the slider range', () => {
+  let record = JSON.stringify({ version: 1, settings: { density: .40 } })
+  const storage = { getItem: () => record, setItem: (_, value) => { record = value } }
+  assert.equal(defaults.starSize, .50)
+  assert.equal(loadSettings(storage).starSize, .50)
+  assert.equal(validateSettings({ starSize: -1 }).starSize, 0)
+  assert.equal(validateSettings({ starSize: 2 }).starSize, 1)
+  assert.equal(validateSettings({ starSize: '0.8' }).starSize, .50)
+  saveSettings(storage, { ...defaults, starSize: .82 })
+  assert.equal(loadSettings(storage).starSize, .82)
+})
+
+test('changing star size while paused preserves the seeded star field', () => {
+  const stars = new Stars()
+  const camera = new Vector3()
+  const sample = () => {
+    stars.update(0, camera, 0, .65, 0, 1, 0)
+    return ['position', 'tint', 'profile'].map((key) => stars.points.geometry.getAttribute(key).array.slice())
+  }
+  const initial = sample()
+  for (const size of [0, 1, defaults.starSize]) {
+    stars.setSize(size)
+    assert.equal(stars.points.material.uniforms.starSize.value, size)
+    assert.deepEqual(sample(), initial)
+  }
+  stars.dispose()
+})
+
 test('star forces act in opposite directions, stay bounded and recover after release', () => {
   for (const effect of ['gravity', 'repulsion']) {
     const motion = new StarMotion(1)

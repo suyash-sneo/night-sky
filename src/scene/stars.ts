@@ -2,7 +2,7 @@ import { AdditiveBlending, BufferAttribute, BufferGeometry, DynamicDrawUsage, Po
 import { seededRandom } from '../engine/random.ts'
 import { StarMotion, type StarForce } from '../effects/forces.ts'
 import type { Vector3 } from 'three'
-import { starSeed } from '../config/settings.ts'
+import { defaults, starSeed } from '../config/settings.ts'
 
 export const starCount = 7400
 export const nearDepth = 15
@@ -15,6 +15,7 @@ const vertexShader = /* glsl */ `
   attribute vec3 profile;
   uniform float time;
   uniform float twinkle;
+  uniform float starSize;
   uniform float pixelRatio;
   varying vec3 vTint;
   varying float vBrightness;
@@ -23,11 +24,26 @@ const vertexShader = /* glsl */ `
     float depth = -view.z;
     gl_Position = projectionMatrix * view;
     float depthFade = smoothstep(15.0, 28.0, depth) * (1.0 - smoothstep(198.0, 220.0, depth));
-    float scintillation = 0.60 * sin(time * (0.65 + profile.z * 0.65) + profile.z * 39.0)
-      + 0.40 * sin(time * (2.2 + profile.z) + profile.z * 97.0);
-    vBrightness = profile.y * depthFade * (1.0 + twinkle * scintillation * 0.65);
+    float seed = profile.z;
+    float scintillation = 0.55 * sin(time * (0.85 + seed * 1.30) + seed * 41.0)
+      + 0.30 * sin(time * (2.10 + fract(seed * 17.0) * 1.95) + seed * 103.0)
+      + 0.15 * sin(time * (3.50 + fract(seed * 29.0) * 1.50) + seed * 179.0);
+    float strength = 1.0 - pow(1.0 - twinkle, 2.4);
+    float shimmer = 1.0 + strength * (0.65 * scintillation + 0.25 * max(scintillation, 0.0));
+    vBrightness = profile.y * depthFade * shimmer;
     vTint = tint;
-    gl_PointSize = clamp(profile.x * (0.77 + 19.0 / max(depth, 15.0)), 1.45, 6.5) * pixelRatio;
+    float size = profile.x;
+    float sizeBias = starSize - 0.5;
+    float smaller = max(-2.0 * sizeBias, 0.0);
+    if (sizeBias != 0.0) {
+      // Remap the seeded size rank without touching the star's other properties.
+      float prominence = clamp((profile.x - 2.05) / 1.55, 0.0, 1.0);
+      float spread = mix(1.55, 0.70, smaller) + 6.0 * max(sizeBias, 0.0);
+      size = mix(2.05, 1.75, smaller) + spread * pow(prominence, exp2(-2.3 * sizeBias));
+    }
+    float minSize = mix(2.4, 1.8, smaller);
+    float maxSize = 4.5 + 8.0 * max(sizeBias, 0.0);
+    gl_PointSize = clamp(size * (0.90 + 14.0 / max(depth, 15.0)), minSize, maxSize) * pixelRatio;
   }
 `
 
@@ -38,7 +54,7 @@ const fragmentShader = /* glsl */ `
   void main() {
     vec2 point = gl_PointCoord * 2.0 - 1.0;
     float radiusSquared = dot(point, point);
-    float shape = exp(-5.8 * radiusSquared) * (1.0 - smoothstep(0.48, 1.0, radiusSquared));
+    float shape = exp(-1.4 * radiusSquared) * (1.0 - smoothstep(0.06, 0.78, radiusSquared));
     gl_FragColor = vec4(vTint, shape * vBrightness * brightness);
     #include <colorspace_fragment>
   }
@@ -56,7 +72,13 @@ export class Stars {
     transparent: true,
     depthWrite: false,
     blending: AdditiveBlending,
-    uniforms: { time: { value: 0 }, twinkle: { value: 0 }, brightness: { value: 1 }, pixelRatio: { value: 1 } },
+    uniforms: {
+      time: { value: 0 },
+      twinkle: { value: 0 },
+      starSize: { value: defaults.starSize },
+      brightness: { value: 1 },
+      pixelRatio: { value: 1 },
+    },
     vertexShader,
     fragmentShader,
   })
@@ -83,8 +105,8 @@ export class Stars {
       this.tints[i + 1] = temperature < 0.18 ? 0.72 : temperature > 0.77 ? 0.73 : 0.92
       this.tints[i + 2] = temperature > 0.77 ? 0.46 : 1.0
       const prominence = random() ** 4.4
-      this.profiles[i] = 1.75 + prominence * 2.55
-      this.profiles[i + 1] = 0.23 + prominence * 0.68
+      this.profiles[i] = 2.05 + prominence * 1.55
+      this.profiles[i + 1] = 0.34 + prominence * 0.53
       this.profiles[i + 2] = random()
     }
     this.geometry.getAttribute('tint').needsUpdate = true
@@ -123,6 +145,10 @@ export class Stars {
 
   setPixelRatio(ratio: number) {
     this.material.uniforms.pixelRatio.value = ratio
+  }
+
+  setSize(size: number) {
+    this.material.uniforms.starSize.value = size
   }
 
   dispose() {

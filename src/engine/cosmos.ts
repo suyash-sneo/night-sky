@@ -25,7 +25,7 @@ export class Cosmos {
   constructor(
     private readonly host: HTMLElement,
     private readonly onContextStatus: (status: string) => void,
-    onPanoramaUnavailable: () => void,
+    onPanoramaUnavailable: (unavailable: boolean) => void,
   ) {
     this.panorama = new Panorama(onPanoramaUnavailable)
     this.scene.background = new Color(0x030307)
@@ -47,6 +47,7 @@ export class Cosmos {
 
   setSettings(settings: Settings) {
     if (settings.effect !== this.settings.effect) this.phenomena.switchEffect()
+    this.stars.setSize(settings.starSize)
     this.settings = settings
   }
 
@@ -88,7 +89,7 @@ export class Cosmos {
       -this.travel % 1024,
     )
     const brightness = this.settings.brightness / defaults.brightness
-    this.panorama.update(this.camera.position, this.travel, this.settings.milkyWay, brightness)
+    this.panorama.update(this.camera.position, this.travel, this.settings.milkyWay, brightness, this.settings.background)
     const dt = this.paused ? 0 : delta
     const active = samples.find((sample) => sample.active || sample.pressed)
     const effect = this.settings.effect

@@ -42,6 +42,16 @@ canvas { touch-action: none; }
 .panel-section h2, .effect-controls legend { color: #b2b2ce; font-size: 11px; font-weight: 650; letter-spacing: .06em; }
 .panel-section h2 { margin: 0 0 8px; }
 .effect-controls legend { padding: 0 7px 0 0; }
+.background-control { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.background-control select {
+  padding: 4px 6px;
+  border: 1px solid #3c3d55;
+  border-radius: 5px;
+  background: #18192a;
+  color: inherit;
+  font: inherit;
+  color-scheme: dark;
+}
 .slider-control { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; margin-bottom: 7px; }
 .slider-control output { color: #b2b2ce; font-variant-numeric: tabular-nums; }
 .slider-control input { grid-column: 1 / -1; width: 100%; margin: 1px 0; accent-color: #a48cf6; cursor: pointer; }
