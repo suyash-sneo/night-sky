@@ -1,5 +1,6 @@
 import { defaults, type EffectType } from '../config/settings.ts'
 import { HAND_LOSS_MS, HOLD_GRACE_MS, type TrackedHand } from '../perception/hand-tracker.ts'
+import { CameraFrameTiming } from './frame-timing.ts'
 import type { InputProvider, InteractionSample, Position } from './pointer.ts'
 
 export const manualPinch = Object.freeze({ enterRatio: 0.25, releaseRatio: 0.40, dwellMs: 80, fistConfidence: 0.60 })
@@ -7,7 +8,6 @@ const ZERO: Position = { x: 0, y: 0 }
 const MAX_VELOCITY = 4
 const METEOR_MOVE_DISTANCE = 0.025
 const METEOR_MOVE_SPEED = 0.08
-const TIMING_WINDOW_MS = 2_000
 
 export type PinchState = 'disarmed' | 'waiting-neutral' | 'neutral' | 'candidate' | 'active' | 'missing'
 
@@ -42,21 +42,14 @@ export class CameraInputProvider implements InputProvider {
   private press: { sample: InteractionSample, timestampMs: number } | null = null
   private lastMeteorPosition: Position | null = null
   private lastObservationMs = -Infinity
-  private lastFrameMs = -Infinity
-  private canceledAtMs = -Infinity
-  private lastConsumedMs = -Infinity
-  private lastSampleMs = -Infinity
-  private readonly timings: { time: number, latency: number }[] = []
+  private readonly frames = new CameraFrameTiming()
 
   get diagnostics(): CameraInputDiagnostics {
     const pinchState: PinchState = !this.armed ? 'disarmed' : this.missing ? 'missing' : this.current ? 'active' :
       this.candidateSince !== null ? 'candidate' : this.sawNeutral ? 'neutral' : 'waiting-neutral'
-    const timings = this.timings.filter(({ time }) => this.lastSampleMs - time <= TIMING_WINDOW_MS)
-      .map(({ latency }) => latency).sort((a, b) => a - b)
-    const percentile = (quantile: number) => timings[Math.ceil(timings.length * quantile) - 1] ?? 0
     return {
       armed: this.armed, primaryHandId: this.primaryHandId, active: this.current !== null, pinchState,
-      consumptionP50Ms: percentile(0.5), consumptionP95Ms: percentile(0.95),
+      ...this.frames.diagnostics,
     }
   }
 
@@ -73,12 +66,11 @@ export class CameraInputProvider implements InputProvider {
   }
 
   cancel(nowMs: number) {
-    this.canceledAtMs = Math.max(this.canceledAtMs, nowMs)
+    this.frames.cancel(nowMs)
     this.lastObservationMs = -Infinity
     this.primaryHandId = null
     this.missing = false
     this.clearGesture()
-    this.timings.length = 0
   }
 
   private clearGesture() {
@@ -90,9 +82,7 @@ export class CameraInputProvider implements InputProvider {
   }
 
   update(hands: readonly TrackedHand[], capturedAtMs: number) {
-    if (!Number.isFinite(capturedAtMs) || capturedAtMs <= this.canceledAtMs || capturedAtMs <= this.lastFrameMs ||
-      this.lastSampleMs - capturedAtMs >= HOLD_GRACE_MS) return
-    this.lastFrameMs = capturedAtMs
+    if (!this.frames.accept(capturedAtMs)) return
     if (!this.armed) return
 
     const gap = capturedAtMs - this.lastObservationMs
@@ -159,14 +149,7 @@ export class CameraInputProvider implements InputProvider {
   }
 
   sample(nowMs: number): readonly InteractionSample[] {
-    this.lastSampleMs = Math.max(this.lastSampleMs, nowMs)
-    const frameAge = nowMs - this.lastFrameMs
-    const freshFrame = this.lastFrameMs > Math.max(this.lastConsumedMs, this.canceledAtMs) && frameAge >= 0 && frameAge < HOLD_GRACE_MS
-    if (freshFrame) {
-      this.lastConsumedMs = this.lastFrameMs
-      this.timings.push({ time: nowMs, latency: frameAge })
-      if (this.timings.length > 120) this.timings.shift()
-    }
+    const freshFrame = this.frames.consume(nowMs)
     const age = nowMs - this.lastObservationMs
     if (age >= HOLD_GRACE_MS && Number.isFinite(this.lastObservationMs)) {
       this.clearGesture()
@@ -190,7 +173,7 @@ export class CameraInputProvider implements InputProvider {
   }
 
   dispose() {
-    this.setArmed(false, this.lastSampleMs)
+    this.armed = false
     this.cancel(Infinity)
   }
 }

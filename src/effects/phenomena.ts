@@ -80,11 +80,27 @@ interface Particle {
   y: number
   angle: number
   seed: number
+  gain: number
+  scale: number
+}
+
+interface ParticleEmitter {
+  effect: EffectType
+  sample: InteractionSample
+  x: number
+  y: number
+}
+
+interface EmitterState {
+  effect: EffectType
+  cooldown: number
+  lastX: number
+  lastY: number
 }
 
 export class Phenomena {
   private readonly particles: Particle[] = Array.from({ length: capacity }, () => ({
-    kind: 'meteor', age: 1, duration: 0, x: 0, y: 0, angle: 0, seed: 0,
+    kind: 'meteor', age: 1, duration: 0, x: 0, y: 0, angle: 0, seed: 0, gain: 1, scale: 1,
   }))
   private readonly geometry = new InstancedBufferGeometry()
   private readonly pose = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage)
@@ -95,9 +111,8 @@ export class Phenomena {
   })
   readonly mesh = new Mesh(this.geometry, this.material)
   private random = seededRandom(0x532caf)
-  private cooldown = 0
-  private lastX = 0
-  private lastY = 0
+  private readonly emitters = new Map<string, EmitterState>()
+  private secondaryFirst = false
 
   constructor() {
     const quad = new PlaneGeometry()
@@ -113,23 +128,40 @@ export class Phenomena {
 
   reset() {
     for (const particle of this.particles) particle.duration = 0
-    this.cooldown = 0
+    this.switchEffect()
     this.random = seededRandom(0x532caf)
   }
 
   switchEffect() {
-    this.cooldown = 0
+    this.emitters.clear()
+    this.secondaryFirst = false
   }
 
-  update(dt: number, camera: Vector3, brightness: number, effect: EffectType, sample?: InteractionSample, x = 0, y = 0, aspect = 1) {
+  update(dt: number, camera: Vector3, brightness: number, effect: EffectType, sample?: InteractionSample, x = 0, y = 0, aspect = 1, secondary?: ParticleEmitter) {
     this.mesh.position.copy(camera)
     this.material.uniforms.brightness.value = brightness
-    this.cooldown = Math.max(0, this.cooldown - dt)
-    if (dt > 0 && sample) {
-      const moved = Math.hypot(x - this.lastX, y - this.lastY)
-      const canEmit = sample.pressed || (sample.active && this.cooldown === 0)
-      if (canEmit && (effect !== 'meteor' || sample.pressed || moved > .55)) {
-        this.spawn(effect, sample, x, y, aspect)
+    for (const state of this.emitters.values()) state.cooldown = Math.max(0, state.cooldown - dt)
+    if (dt > 0) {
+      const primary = sample ? { effect, sample, x, y } : undefined
+      if (primary && secondary) {
+        // Keep both currently observed sources even when a third, older ID
+        // remains from tracking loss or an input mode change.
+        for (const id of this.emitters.keys()) {
+          if (id !== primary.sample.id && id !== secondary.sample.id) this.emitters.delete(id)
+        }
+        // Alternate allocation priority when both hands are painting.
+        if (this.secondaryFirst) {
+          this.emit(secondary, aspect)
+          this.emit(primary, aspect)
+        } else {
+          this.emit(primary, aspect)
+          this.emit(secondary, aspect)
+        }
+        this.secondaryFirst = !this.secondaryFirst
+      } else {
+        this.secondaryFirst = false
+        if (primary) this.emit(primary, aspect)
+        else if (secondary) this.emit(secondary, aspect)
       }
     }
 
@@ -139,7 +171,7 @@ export class Phenomena {
       p.age += dt
       if (p.age >= p.duration) continue
       const progress = p.age / p.duration
-      const life = 1 - progress
+      const life = (1 - progress) * p.gain
       const speed = p.kind === 'meteor' ? 34 : p.kind === 'nebula' ? .82 : 0
       const px = p.x + Math.cos(p.angle) * p.age * speed
       const py = p.y + Math.sin(p.angle) * p.age * speed
@@ -147,7 +179,7 @@ export class Phenomena {
       if (p.kind === 'meteor') {
         this.style.setXYZW(live, 9 + progress * 7, 1.7, life, p.seed)
       } else if (p.kind === 'nebula') {
-        this.style.setXYZW(live, 6 + progress * 4, 3.7 + progress * 2, fadeIn * life, p.seed)
+        this.style.setXYZW(live, (6 + progress * 4) * p.scale, (3.7 + progress * 2) * p.scale, fadeIn * life, p.seed)
       } else if (p.kind === 'gravity') {
         this.style.setXYZW(live, 8, 8, fadeIn * life, p.seed)
       } else {
@@ -161,15 +193,48 @@ export class Phenomena {
     this.pose.needsUpdate = this.style.needsUpdate = live > 0
   }
 
-  private spawn(kind: Kind, sample: InteractionSample, x: number, y: number, aspect: number) {
-    const p = this.particles.find((particle) => particle.age >= particle.duration)
+  private emit({ effect, sample, x, y }: ParticleEmitter, aspect: number) {
+    let state = this.emitters.get(sample.id)
+    if (!state) {
+      if (this.emitters.size >= 2) {
+        // Retain the most recently sampled source through intermittent frames.
+        this.emitters.delete(this.emitters.keys().next().value!)
+      }
+      state = { effect, cooldown: 0, lastX: 0, lastY: 0 }
+    } else if (state.effect !== effect) {
+      state.effect = effect
+      state.cooldown = 0
+    }
+    this.emitters.delete(sample.id)
+    this.emitters.set(sample.id, state)
+    const moved = Math.hypot(x - state.lastX, y - state.lastY)
+    const canEmit = sample.pressed || (sample.active && state.cooldown === 0)
+    if (canEmit && (effect !== 'meteor' || sample.pressed || moved > .55)) {
+      this.spawn(effect, sample, x, y, aspect, state)
+    }
+  }
+
+  private spawn(kind: Kind, sample: InteractionSample, x: number, y: number, aspect: number, state: EmitterState) {
+    let p = this.particles.find((particle) => particle.age >= particle.duration)
+    // A deliberate meteor must have a slot even when two nebula brushes fill
+    // the pool. Reuse the non-meteor particle closest to expiry.
+    if (!p && kind === 'meteor' && sample.pressed) {
+      p = this.particles.reduce<Particle | undefined>((next, particle) => {
+        if (particle.kind === 'meteor') return next
+        if (!next || particle.duration - particle.age < next.duration - next.age) return particle
+        return next
+      }, undefined)
+    }
     if (!p) return
-    this.cooldown = { meteor: .17, nebula: .105, gravity: .11, repulsion: .20 }[kind]
-    this.lastX = x
-    this.lastY = y
+    state.cooldown = { meteor: .17, nebula: .105, gravity: .11, repulsion: .20 }[kind]
+    state.lastX = x
+    state.lastY = y
     p.kind = kind
     p.age = 0
     p.seed = this.random()
+    p.gain = Number.isFinite(sample.intensity) ? Math.min(1, Math.max(0, sample.intensity)) : 1
+    p.scale = kind === 'nebula' && typeof sample.brushScale === 'number' && Number.isFinite(sample.brushScale)
+      ? Math.min(1.4, Math.max(.75, sample.brushScale)) : 1
     p.duration = { meteor: .72, nebula: 3.2, gravity: .41, repulsion: .65 }[kind]
     p.angle = p.seed * Math.PI * 2
     const vx = sample.velocity.x * aspect

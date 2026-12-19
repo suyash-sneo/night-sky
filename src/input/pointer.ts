@@ -1,3 +1,5 @@
+import type { EffectType } from '../config/settings.ts'
+
 export interface Position {
   x: number
   y: number
@@ -11,6 +13,10 @@ export interface InteractionSample {
   active: boolean
   // A press is latched until the next sample, even if released between frames.
   pressed: boolean
+  // Automatic gestures resolve their own effects. Mouse and manual mode use
+  // the selected scene effect when this property is absent.
+  effect?: EffectType
+  brushScale?: number
 }
 
 export interface InputProvider {

@@ -113,7 +113,7 @@ export class Stars {
     this.geometry.getAttribute('profile').needsUpdate = true
   }
 
-  update(travel: number, camera: Vector3, time: number, density: number, twinkle: number, brightness: number, dt: number, force?: StarForce) {
+  update(travel: number, camera: Vector3, time: number, density: number, twinkle: number, brightness: number, dt: number, force?: StarForce, secondaryForce?: StarForce) {
     const count = Math.round(starCount * density)
     const distance = travel % depthRange
     for (let star = 0; star < starCount; star++) {
@@ -130,7 +130,7 @@ export class Stars {
       const y = this.anchors[i + 1] * scale
       if (dt > 0) {
         if (depth > farDepth - 1) this.motion.clear(star)
-        this.motion.step(star, x - camera.x, y - camera.y, depth, dt, force)
+        this.motion.step(star, x - camera.x, y - camera.y, depth, dt, force, secondaryForce)
       }
       this.coordinates[i] = x + this.motion.offsetX(star) * depth
       this.coordinates[i + 1] = y + this.motion.offsetY(star) * depth

@@ -1,15 +1,40 @@
 import type { Position } from '../input/pointer.ts'
 import type { CameraInputDiagnostics } from '../input/camera-provider.ts'
+import type { GestureInputDiagnostics } from '../input/gesture-provider.ts'
+import type { InputMode } from '../input/input-router.ts'
 import type { EffectType } from '../config/settings.ts'
 import { defaultCameraMapping, MIN_ROI_SIZE, validateCameraMapping, type CameraMapping, type CameraRegion } from '../perception/coordinate-mapper.ts'
+import type { HandGestureDiagnostics } from '../perception/gesture-recognizer.ts'
 import { HAND_LOSS_MS, HOLD_GRACE_MS, type TrackedHand } from '../perception/hand-tracker.ts'
 import type { CameraStats, CameraStatus, HandDetectionFrame } from '../perception/types.ts'
-import { TrackingPreview } from './tracking-preview.ts'
+import { TrackingPreview, trackingHandColor } from './tracking-preview.ts'
 
 const regionLabels = { x: 'Left', y: 'Top', width: 'Width', height: 'Height' }
 const regionFields = Object.keys(regionLabels) as (keyof CameraRegion)[]
 const percent = (value: number) => Math.round(value * 100)
 const coordinates = (point: Position | null) => point ? `${percent(point.x)}%, ${percent(point.y)}%` : 'outside region'
+const effectLabel = (effect: EffectType) => effect[0].toUpperCase() + effect.slice(1)
+const handLabel = (id: string) => id.replace('hand-', 'Hand ')
+const poseLabel = (name: string) => name.replaceAll('_', ' ').toLowerCase()
+
+export type CameraInteractionDiagnostics = CameraInputDiagnostics | GestureInputDiagnostics
+
+interface HandReading {
+  id: string
+  pose: string
+}
+
+const gestureStateLabels: Record<HandGestureDiagnostics['state'], string> = {
+  'waiting-release': 'Relax hand', neutral: 'Ready', candidate: 'Hold gesture',
+  active: 'Active', swiping: 'Swiping', cooldown: 'Cooldown', missing: 'Hand lost',
+}
+
+function gestureState(hand: HandGestureDiagnostics): string {
+  if (hand.state === 'active' && hand.effect) return effectLabel(hand.effect)
+  if (hand.state === 'candidate' && hand.effect) return `Hold for ${effectLabel(hand.effect)}`
+  if (hand.state === 'cooldown' && hand.effect === 'meteor') return 'Meteor launched'
+  return gestureStateLabels[hand.state]
+}
 
 export class CameraControls {
   readonly element = document.createElement('section')
@@ -28,10 +53,13 @@ export class CameraControls {
   private readonly invertY: HTMLInputElement
   private readonly regionInputs: Record<keyof CameraRegion, HTMLInputElement>
   private readonly mappedPosition: HTMLElement
+  private readonly gestureHands: HTMLElement
   private readonly trackLabels: HTMLElement
   private mapping: CameraMapping = defaultCameraMapping
   private status: CameraStatus = { phase: 'off', message: null, suspended: false, delegate: null }
-  private selected = false
+  private mode: InputMode = 'mouse'
+  private handReadings: HandReading[] = []
+  private lastGestureReading = ''
   private visible = true
   private hands = 0
   private lastHandAt = -Infinity
@@ -52,11 +80,12 @@ export class CameraControls {
       <div class="camera-inspection">
         <div class="arm-actions">
           <span class="arm-status" id="camera-effect-status" data-status="arm" role="status">Preview only. Enable effects before pinching.</span>
-          <button type="button" data-action="camera-arm" title="Enable or disable pinch effects (G)" aria-describedby="camera-effect-status" aria-pressed="false" disabled>Enable effects (G)</button>
+          <button type="button" data-action="camera-arm" title="Enable or disable camera effects (G)" aria-describedby="camera-effect-status" aria-pressed="false" disabled>Enable effects (G)</button>
         </div>
         <label class="camera-option"><input type="checkbox" data-action="camera-preview" checked> Live preview</label>
         <div class="camera-preview" hidden><canvas width="640" height="480" data-camera-overlay aria-hidden="true"></canvas></div>
         <p class="camera-reading" data-camera-position hidden></p>
+        <div class="camera-gesture-hands" data-camera-gesture-hands hidden></div>
         <details data-camera-calibration>
           <summary>Camera mapping</summary>
           <p class="camera-setup">Move your hand to each edge of the preview box to check your reach.</p>
@@ -97,6 +126,7 @@ export class CameraControls {
       height: this.element.querySelector('[data-roi=height]')!,
     }
     this.mappedPosition = this.element.querySelector('[data-camera-position]')!
+    this.gestureHands = this.element.querySelector('[data-camera-gesture-hands]')!
     this.trackLabels = this.element.querySelector('[data-camera-tracks]')!
     this.cameraButton.addEventListener('click', toggleCamera, { signal })
     this.armButton.addEventListener('click', () => {
@@ -153,8 +183,10 @@ export class CameraControls {
     this.previewFrame.prepend(video)
   }
 
-  setSelected(selected: boolean) {
-    this.selected = selected
+  setMode(mode: InputMode) {
+    this.mode = mode
+    this.lastReading = -Infinity
+    this.clearTrackLabels()
     this.refreshVisibility()
   }
 
@@ -195,9 +227,18 @@ export class CameraControls {
     if (!this.visible || this.inspection.hidden) return
     if (!this.previewFrame.hidden) this.preview.draw(frame, observed)
     const primary = observed.find((hand) => hand.id === primaryHandId) ?? observed[0]
-    this.mappedPosition.hidden = this.previewFrame.hidden || !primary
+    this.mappedPosition.hidden = this.mode === 'camera-gestures' || this.previewFrame.hidden || !primary
     if (!this.mappedPosition.hidden && primary) {
       this.mappedPosition.textContent = `Palm ${coordinates(primary.palm.position)} · Pinch ${coordinates(primary.pinch.position)}`
+    }
+    if (this.mode === 'camera-gestures') {
+      this.handReadings = tracks.map((hand) => {
+        const pose = hand.gestures[0]
+        const label = hand.ambiguous ? 'ambiguous' : !hand.observed ? 'missing' : pose && pose.name !== 'None'
+          ? `${poseLabel(pose.name)} ${percent(pose.score)}%`
+          : 'unclassified pose'
+        return { id: hand.id, pose: label }
+      })
     }
     this.trackLabels.hidden = !tracks.length
     if (this.diagnostics.open && tracks.length) {
@@ -233,48 +274,122 @@ export class CameraControls {
   private clearTrackLabels() {
     this.mappedPosition.hidden = true
     this.trackLabels.hidden = true
+    this.handReadings = []
+    this.gestureHands.replaceChildren()
+    this.lastGestureReading = ''
   }
 
-  refreshArm(available: boolean, manual: CameraInputDiagnostics, paused: boolean, editing: boolean) {
+  private refreshGestureHands(diagnostics: GestureInputDiagnostics) {
+    if (!this.visible || this.gestureHands.hidden) return
+    const readings = [...this.handReadings]
+    for (const hand of diagnostics.hands) {
+      if (!readings.some((reading) => reading.id === hand.id)) readings.push({ id: hand.id, pose: 'missing' })
+    }
+    const rows = readings.map((reading) => {
+      const hand = diagnostics.hands.find((candidate) => candidate.id === reading.id)
+      const pinch = hand?.effect === 'nebula' && (hand.state === 'candidate' || hand.state === 'active')
+      return {
+        ...reading, pose: pinch ? 'pinch' : reading.pose,
+        label: hand ? gestureState(hand) : diagnostics.armed ? 'Tracking' : 'Preview',
+        state: hand?.state ?? 'preview', effect: hand?.effect ?? '',
+      }
+    })
+    const signature = JSON.stringify(rows)
+    if (signature === this.lastGestureReading) return
+    this.lastGestureReading = signature
+    if (!rows.length) {
+      this.gestureHands.textContent = 'Show a hand inside the interaction region.'
+      return
+    }
+    this.gestureHands.replaceChildren(...rows.map((row) => {
+      const item = document.createElement('div')
+      item.className = 'gesture-hand'
+      item.setAttribute('data-gesture-hand', '')
+      item.dataset.handId = row.id
+      item.dataset.state = row.state
+      item.dataset.effect = row.effect
+      item.style.setProperty('--hand-color', trackingHandColor(row.id))
+      const pose = document.createElement('span')
+      pose.className = 'gesture-hand-pose'
+      pose.textContent = `${handLabel(row.id)} · ${row.pose}`
+      const state = document.createElement('strong')
+      state.textContent = row.label
+      item.append(pose, state)
+      return item
+    }))
+  }
+
+  private gestureArmState(diagnostics: GestureInputDiagnostics) {
+    if (!diagnostics.armed) return { state: 'disarmed', label: 'Preview only. Enable effects to use gestures.' }
+    const active = diagnostics.hands.filter((hand) => hand.state === 'active' && hand.effect)
+    if (active.length) {
+      const names = [...new Set(active.map((hand) => effectLabel(hand.effect!)))]
+      return { state: 'active', label: `${names.join(' + ')} active. Relax hand to release.` }
+    }
+    const priority: HandGestureDiagnostics['state'][] = ['swiping', 'cooldown', 'candidate', 'waiting-release', 'neutral', 'missing']
+    const state = priority.find((value) => diagnostics.hands.some((hand) => hand.state === value)) ?? 'missing'
+    const messages = {
+      swiping: 'Swipe in progress…',
+      cooldown: 'Meteor launched. Slow down before another.',
+      candidate: 'Hold the gesture briefly…',
+      'waiting-release': 'Relax your hand first, then make a gesture.',
+      neutral: 'Ready. Hold a gesture or swipe.',
+      missing: diagnostics.hands.some((hand) => hand.state === 'missing') ? 'Hand lost. Return with a relaxed hand.' : 'Show a relaxed hand inside the region.',
+      active: 'Gesture active.',
+    }
+    return { state, label: messages[state] }
+  }
+
+  refreshArm(available: boolean, diagnostics: CameraInteractionDiagnostics, paused: boolean, editing: boolean) {
+    const automatic = 'hands' in diagnostics
     const previewOnly = 'Preview only. Enable effects before pinching.'
+    const interaction = automatic ? this.gestureArmState(diagnostics) : {
+      state: diagnostics.pinchState,
+      label: {
+        disarmed: previewOnly,
+        'waiting-neutral': 'Open your thumb and index finger first.',
+        neutral: 'Ready. Pinch thumb and index to activate.',
+        candidate: 'Hold the pinch…',
+        active: 'Active. Open thumb and index to release.',
+        missing: 'Hand lost. Return with fingers apart.',
+      }[diagnostics.pinchState],
+    }
     const label = paused ? 'Paused. Resume to enable effects.' : !available ? 'Preview only. Effects unavailable.' :
-      !manual.armed ? previewOnly : editing ? 'Editing settings. Open fingers when finished.' : {
-      disarmed: previewOnly,
-      'waiting-neutral': 'Open your thumb and index finger first.',
-      neutral: 'Ready. Pinch thumb and index to activate.',
-      candidate: 'Hold the pinch…',
-      active: 'Active. Open thumb and index to release.',
-      missing: 'Hand lost. Return with fingers apart.',
-    }[manual.pinchState]
-    const action = manual.armed ? 'Disable effects (G)' : 'Enable effects (G)'
+      diagnostics.armed && editing ? automatic ? 'Editing settings. Relax your hand when finished.' : 'Editing settings. Open fingers when finished.' : interaction.label
+    const action = diagnostics.armed ? 'Disable effects (G)' : 'Enable effects (G)'
     if (this.armButton.disabled === available) this.armButton.disabled = !available
-    if (this.armButton.getAttribute('aria-pressed') !== String(manual.armed)) this.armButton.setAttribute('aria-pressed', String(manual.armed))
+    if (this.armButton.getAttribute('aria-pressed') !== String(diagnostics.armed)) this.armButton.setAttribute('aria-pressed', String(diagnostics.armed))
     if (this.armButton.textContent !== action) this.armButton.textContent = action
     if (this.armLabel.textContent !== label) this.armLabel.textContent = label
-    if (this.armLabel.dataset.armState !== manual.pinchState) this.armLabel.dataset.armState = manual.pinchState
+    if (this.armLabel.dataset.armState !== interaction.state) this.armLabel.dataset.armState = interaction.state
+    if (automatic) this.refreshGestureHands(diagnostics)
   }
 
-  refreshDiagnostics(now: number, renderFps: number, readStats: () => CameraStats, manual: CameraInputDiagnostics, effect: EffectType) {
+  refreshDiagnostics(now: number, renderFps: number, readStats: () => CameraStats, diagnostics: CameraInteractionDiagnostics, effect: EffectType) {
     if (!this.visible || this.inspection.hidden || this.status.suspended || !this.diagnostics.open || now - this.lastReading < 250) return
     this.lastReading = now
     const stats = readStats()
     const fps = (value: number) => value > 0 ? value.toFixed(1) : '—'
     const timings = (median: number, tail: number) => tail > 0 ? `${median.toFixed(1)} / ${tail.toFixed(1)} ms` : '—'
+    const active = 'hands' in diagnostics
+      ? diagnostics.hands.filter((hand) => hand.state === 'active' || hand.state === 'cooldown').map(gestureState).join(', ') || 'None'
+      : diagnostics.active ? `Pinch · ${effect}` : 'None'
     const readings = [
       stats.width ? `${stats.width} × ${stats.height} · ${fps(stats.cameraFps)} fps` : '—',
       `${fps(stats.inferenceFps)} fps${this.status.delegate ? ` · ${this.status.delegate}` : ''}`,
       timings(stats.inferenceP50Ms, stats.inferenceP95Ms), timings(stats.processingP50Ms, stats.processingP95Ms),
-      timings(manual.consumptionP50Ms, manual.consumptionP95Ms),
+      timings(diagnostics.consumptionP50Ms, diagnostics.consumptionP95Ms),
       fps(renderFps), String(stats.droppedFrames), String(this.hands),
-      manual.active ? `Pinch · ${effect}` : 'None',
+      active,
     ]
     this.diagnosticValues.forEach((output, index) => { output.textContent = readings[index] })
   }
 
   private refreshVisibility() {
     const tracking = this.status.phase === 'tracking'
-    this.element.hidden = !this.selected && this.status.phase === 'off'
-    this.inspection.hidden = !this.selected || !tracking
+    this.element.hidden = this.mode === 'mouse' && this.status.phase === 'off'
+    this.inspection.hidden = this.mode === 'mouse' || !tracking
+    this.gestureHands.hidden = this.inspection.hidden || this.mode !== 'camera-gestures' || this.status.suspended
     this.previewFrame.hidden = this.inspection.hidden || !this.previewToggle.checked || this.status.suspended
     if (!this.visible || this.previewFrame.hidden) {
       this.preview.clear()

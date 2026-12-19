@@ -22,9 +22,28 @@ npm run build
 npm run preview
 ```
 
+## Try Camera Gestures
+
+Select **Camera Gestures**, click **Start Camera** and allow video access. Check that the preview follows your hand. Click **Enable effects (G)** or press **G**. Start with relaxed fingers inside the marked area, then try one gesture at a time.
+
+| Gesture | What happens | How to finish |
+| --- | --- | --- |
+| Close your fist and hold briefly | Gravity gathers nearby stars around your palm. Move the fist to move the cluster. | Relax your hand. |
+| Spread your fingers and hold your palm toward the camera | Repulsion pushes nearby stars away. Move slowly to sweep across the sky. | Relax your fingers. |
+| Touch your thumb and index fingertips | Nebula paints clouds along the path of your fingertips. | Separate the fingertips. |
+| Show an open palm, then sweep quickly in one direction | A single meteor launches along the swipe. Try a horizontal or diagonal motion. | Slow down before the next swipe. |
+
+Try a fist with one hand and a pinch with the other. Each hand controls its own effect. You can also make two gravity centers or [paint two clouds at once](docs/camera-gestures.png). Start two pinches, then bring them closer or move them apart to change the size of the new wisps. Release either pinch to return the other brush to normal size.
+
+The open palm is an active gesture. Keep your fingers relaxed or move your hands out of the box for an undisturbed sky. **G** disables interaction while keeping the preview available. **C** stops capture. **H** hides the entire panel and cursor, and **F** toggles fullscreen.
+
+If a gesture stops after switching windows, enable effects again and briefly relax your hand in view. Check the status beside the hand in the panel. The percentage describes the model's pose prediction. It does not measure whether your hand is being tracked accurately. Pinch and swipe are inferred from the fingertip gap and palm motion, respectively.
+
+Use **Mouse** or **Camera Manual** to choose a specific effect with **1–4**. Camera Gestures ignores these keys. Switching between the camera modes keeps the same stream and turns effects off until you enable them again.
+
 ## Try Camera Manual
 
-The [Camera Manual preview](docs/camera-manual.png) shows Nebula responding to a simulated camera. The preview uses a mirrored, scaled [OK Sign](https://commons.wikimedia.org/wiki/File:OK_Sign.jpg) by Steven H. Keys and [Keys Photography](http://www.keysphotography.com), with hand landmarks overlaid, under [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/). Milky Way photography by ESO/S. Brunier.
+The [Camera Manual preview](docs/camera-manual.png) and [Camera Gestures preview](docs/camera-gestures.png) show Nebula responding to a simulated camera. The previews use scaled and mirrored copies of [OK Sign](https://commons.wikimedia.org/wiki/File:OK_Sign.jpg) by Steven H. Keys and [Keys Photography](http://www.keysphotography.com), with hand landmarks overlaid, under [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/). Milky Way photography by ESO/S. Brunier.
 
 1. In ordinary indoor light, face the open laptop and select **Camera Manual**. Click **Start Camera** and allow video access in Chrome. The app requests no microphone access.
 2. Move an open hand left, right, up and down in **Live preview**. The marked rectangle maps to the whole sky. Adjust the rectangle for a comfortable reach. **Mirror X** is on by default, so your hand moves like a reflection. Use **Invert Y** for an upside-down vertical axis.
@@ -36,7 +55,8 @@ Video and landmarks stay in memory on this device. The app saves only sky prefer
 
 ### Camera troubleshooting
 
-- **The preview follows my hand but nothing happens**. Click **Enable effects (G)** if you see **Preview only**. Switching windows, pausing and resetting turn effects off. Once enabled, open your fingers in the marked rectangle before pinching. With **Meteor**, a stationary pinch launches one meteor. Release and pinch again to launch another.
+- **The preview follows my hand but nothing happens**. Click **Enable effects (G)** if you see **Preview only**. Switching windows, pausing and resetting turn effects off. Once enabled, relax your fingers in the marked rectangle before trying another gesture. If hands overlap and the tracker loses their identities, separate them and relax both hands in view.
+- **Meteor won't launch**. In Camera Gestures, hold an open palm still for a moment, then sweep quickly across at least a fifth of the box. In Camera Manual, select Meteor and pinch. Release and pinch again to launch another.
 - **Permission denied**. In Chrome, open site settings beside the address bar and allow Camera for the exact address you opened. In macOS, open System Settings → Privacy & Security → Camera and enable Chrome. Reopen Chrome if prompted and retry.
 - **Wrong camera or camera busy**. Select the built-in FaceTime camera in Chrome's camera settings, close other apps using it and try again. Chrome may withhold device names until permission is granted.
 - **Tracking lost or jittery**. Face a soft light, keep your wrist and fingertips visible and separate overlapping hands. A smaller interaction area requires less reach but magnifies small movements. The RGB camera needs light and may struggle in a dark bedroom.
@@ -52,8 +72,8 @@ The settings panel has live sliders for travel speed, star density, star size, s
 | Repulsion | Select Repulsion or press **2**, then hold and drag. A ripple pushes nearby stars outward. |
 | Meteor | Select Meteor or press **3**, then click for one meteor or drag for a limited stream. |
 | Nebula | Select Nebula or press **4**, then hold and drag to paint wisps that dissipate. |
-| Start or stop capture | **C** starts Camera Manual or stops the current stream. Starting the camera leaves effects disarmed. |
-| Enable or disable effects | **G** in Camera Manual toggles pinch input while tracking. Release your pinch before beginning another effect. |
+| Start or stop capture | **C** starts the selected camera mode or stops the current stream. From Mouse it starts Camera Manual. Starting the camera leaves effects disarmed. |
+| Enable or disable effects | **G** in either camera mode toggles interaction while tracking. Relax your hand before beginning another gesture. |
 | Change travel speed | Scroll over the sky or use the Travel speed slider. |
 | Pause or resume | Click Pause/Resume or press **Space**. The view, twinkling, and effects freeze while paused. Settings still respond. |
 | Hide or show settings | Click the eye button to hide, or press **H** to toggle. The cursor also hides. |
@@ -81,8 +101,25 @@ The default controls use 15% travel speed, 65% star density, 50% star size, 75% 
 - `hand-detector.ts` and `detector.worker.ts` run a single MediaPipe Gesture Recognizer in VIDEO mode for up to two hands. The detector runs separately from the Three.js animation loop. The app processes landmark positions in 2D.
 - `hand-tracker.ts` associates hands by palm proximity and motion, using reliable handedness as a secondary cue. It smooths each palm and thumb–index midpoint separately. `coordinate-mapper.ts` applies orientation once and maps a rectangle covering the central 80% of each axis onto the full viewport. The camera preview uses the same transform. Stable IDs last only within a session.
 - `src/input/camera-provider.ts` uses the first eligible hand until tracking is lost. Gravity and Repulsion follow the palm. Meteor and Nebula follow the fingertip midpoint. The `manualPinch` thresholds compare the thumb–index gap with wrist-to-middle-knuckle length in image space. A ratio of 0.40 or above opens the fingers. A ratio of 0.25 or below for 80 ms starts a pinch. A closed-fist score of at least 0.60 vetoes activation. The tracker allows up to 130 ms of missing evidence for a hold and expires identities at 220 ms. Release and pinch again after loss, switching effects or editing controls.
-- `src/input/input-router.ts` passes samples from one provider into the existing effect engine. A stationary pinch launches a single meteor. To prevent fingertip jitter from launching another, the camera provider requires at least 0.025 viewport units of movement at a speed of at least 0.08 viewport units per second for follow-up samples. The existing meteor cooldown still applies. Pause, reset and focus loss disable camera effects. Focus loss and switching tabs suspend inference but may leave the camera indicator on. Use **Stop Camera** to release the device.
+- `src/input/input-router.ts` passes samples from one provider into the existing effect engine. In Camera Manual with Meteor selected, a stationary pinch launches a single meteor. To prevent fingertip jitter from launching another, the manual provider requires at least 0.025 viewport units of movement at a speed of at least 0.08 viewport units per second for follow-up samples. The existing meteor cooldown still applies. Pause, reset and focus loss disable camera effects. Focus loss and switching tabs suspend inference but may leave the camera indicator on. Use **Stop Camera** to release the device.
 - `src/ui/camera-controls.ts` and `tracking-preview.ts` handle setup, overlays and diagnostics. At 30 fps the camera can produce more frames than the detector can consume. A skipped frame is preferable to a growing delay. Processing time starts at the browser's video callback, so it excludes sensor and display delays.
+
+### Automatic gesture tuning
+
+`src/config/gestures.ts` holds the thresholds. The values are starting points for an indoor webcam. Model scores vary with lighting, orientation and distance.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| Static pose entry and release | 170 ms and 85 ms | Require a deliberate pose and tolerate a brief confidence dip. |
+| Fist and open-palm entry | 0.70 | Use the model's pose score. For an open palm, scores down to 0.55 also qualify when at least three fingers appear extended. |
+| Pinch | 0.25 to enter, 0.40 to release, 100 ms dwell | Use the same size-normalized fingertip gap as manual input. A probable fist takes precedence over touching fingertips. |
+| Swipe | 150–350 ms, at least 15% displacement and 1 viewport unit/s | Measure the open palm's path in mapped coordinates. A straight swipe must cover at least 80% of its path length as net displacement. |
+| Swipe recovery | 600 ms | Let the palm settle or relax before swiping again. |
+| Two-pinch brush size | 75–140% | Scale new wisps relative to the initial separation, with 100 ms smoothing. Start measuring once the pinches are at least 0.06 viewport units apart. |
+
+`src/perception/gesture-pose.ts` interprets a single observation. `gesture-swipe.ts` checks the short motion history and `gesture-recognizer.ts` handles holds, releases and one-shot events. Each hand can have one pending meteor. It is consumed once and expires after 130 ms. Both camera modes use `src/input/frame-timing.ts` to reject older frames and measure input delay.
+
+`src/input/gesture-provider.ts` matches up to two hands by their temporary tracking IDs. Its samples carry an effect and optional brush scale alongside normalized position and velocity. Camera images and landmarks stay outside the scene code. Each hand has an independent emission timer. Gravity and Repulsion act on the same star positions before each simulation step, with their combined intensity capped at 1.6. Both hands share the existing pool of 52 particles. A deliberate meteor can replace a fading particle if the pool is full.
 
 ## Verification
 
@@ -93,6 +130,26 @@ npm run build
 ```
 
 The automated tests use simulated camera sessions and timestamped landmarks. They cover start and stop races, permission and model failure, frame scheduling, hand association, crossing, brief occlusion, calibration, velocity bounds, mouse input, settings, recovery, seeded stars and particle limits. They never require webcam access. Vite reports a size advisory for the main bundle. MediaPipe loads separately on camera startup.
+
+### Phase 3 checks
+
+All 60 automated tests passed, including pose transitions, swipe cooldown, one-shot delivery, cancellation, hand replacement, simultaneous effects and brush scaling. Type checking and the production build passed.
+
+In the final production preview, five-second samples at 1080p in Chrome 159.0.8154.108 measured 59.96 FPS with the camera off, 59.78 FPS tracking one simulated hand and 59.77 FPS tracking two. The app requested video only, loaded the model and WebAssembly locally, and stopped the simulated video tracks and worker on shutdown.
+
+Browser checks ran the actual GPU detector on a simulated 640 × 480 stream in hardware-accelerated Chrome at 1920 × 1080 on the M3 Pro described below. They used [a fist](https://storage.googleapis.com/mediapipe-assets/fist.jpg), a crop from [two hands](https://storage.googleapis.com/mediapipe-assets/right_hands.jpg), [thumbs up](https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg) for a neutral pose and the OK Sign image credited above. Each hold followed the moving hand and released. Horizontal and diagonal one-hand swipes each launched one meteor in the mapped direction. The checks also covered switching modes without restarting capture, hidden controls, fullscreen, pause, reset, loss, denial and disconnect.
+
+| Active effects | Duration | Render FPS | Inferences/s | Inference p50 / p95 (ms) | Video callback to result p50 / p95 (ms) | Skipped camera frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One hand, Nebula | 2 s | 59.43 | 29.47 | 11.7 / 16.8 | 13.0 / 19.1 | 2 |
+| Two hands, Gravity and Nebula | 60 s | 59.98 | 18.23 | 42.6 / 45.9 | 45.0 / 48.6 | 724 |
+| Two hands, separate latency check | 8 s | 59.86 | 28.99 | 17.7 / 24.0 | 18.8 / 26.1 | 11 |
+
+During the minute with two hands, the detector reported both hands on all 1,094 processed frames. The app skipped camera frames while inference was busy. No render interval exceeded 33 ms. Separate checks covered matching and mixed effects, independent releases, expanding two brushes and simultaneous vertical swipes. Simulated changes to detection order preserved each hand's effect, and deliberately ambiguous overlapping landmarks canceled both.
+
+Across 357 active one-hand observations, video callback to effect consumption took 18.5 ms at the median and 52.2 ms at p95. In the separate two-hand latency check, 234 observations measured 34.1 ms and 35.9 ms respectively. These timings exclude the deliberate hold interval, sensor exposure and display delay. Input stopped about 126 ms after the test hand disappeared. These repeatable image sequences cannot establish real-world gesture accuracy.
+
+In some test sequences the detector missed a pinch with a cropped wrist when the photo changed abruptly. Showing both palms first improved detection. A short paired horizontal swipe near the edges missed a launch. A longer sweep with both palms centered launched one meteor per hand, with no repeats during cooldown. Keep wrists in view, allow a moment for both palms to register and leave room to complete the swipe inside the box.
 
 ### Phase 2 measurements
 
@@ -111,12 +168,13 @@ With Camera Manual integrated, a Chrome test moved and alternated the public thu
 
 ### Live checks
 
-Manual pinch control was confirmed in a user test with the MacBook camera. The projector check and repeated gesture trials remain open. To repeat the checks in ordinary indoor lighting, follow these steps.
+Manual pinch control was confirmed in a user test with the MacBook camera. Automatic gestures still need a physical camera test in ordinary indoor light. The HDMI projector check also remains open.
 
 1. Start the camera and check that the preview shows the laptop's view. Verify left, right, top and bottom reach. Briefly show a second hand and cross hands, watching for jumps.
-2. Try ten open–pinch–release cycles per effect. Count intentional activations, releases and any accidental activations. A useful initial goal is eight successful attempts in ten. Observe idle movement while disarmed and armed.
-3. Hold a pinch, move the active point outside the rectangle or hide your hand for half a second, then return still pinching. The effect should stop and wait for release and a new pinch. Repeat after pausing or switching apps and explicitly rearm.
-4. Hide controls and run fullscreen for several minutes. Check responsiveness and star clarity. Switch back to Mouse and confirm a drag works. Stop the camera and check that the indicator goes out when no other app or tab is using it.
+2. In Camera Gestures, check for zero effects during ordinary movement with **Preview only**. Press **G**, observe relaxed hands for a minute and count any unintended activations. Try ten repetitions of each gesture in the table above. Aim for eight successes per ten, counting a swipe only if it produces one meteor in the expected direction. In Camera Manual, check each selected effect with a pinch.
+3. Try a fist and a pinch together, then two pinches. Spread them apart and release one at a time. Cross your hands and separate them again. If tracking is uncertain, effects should stop without jumping across the sky.
+4. Hold a pinch, move the active point outside the rectangle or hide your hand for half a second, then return still pinching. The effect should stop and wait for release and a new pinch. Repeat after pausing or switching apps and explicitly rearm.
+5. Hide controls and run fullscreen for several minutes. Check responsiveness and star clarity. Switch back to Mouse and confirm a drag works. Stop the camera and check that the indicator goes out when no other app or tab is using it.
 
 ### Phase 1 reference
 

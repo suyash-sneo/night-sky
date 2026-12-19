@@ -9,6 +9,9 @@ const handConnections = [
   [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ] as const
 const handColors = ['#c4abff', '#84e5dd'] as const
+export function trackingHandColor(id: string) {
+  return handColors[(Number(id.slice(5)) - 1) % handColors.length] ?? handColors[0]
+}
 
 export class TrackingPreview {
   private readonly context: CanvasRenderingContext2D | null
@@ -65,7 +68,7 @@ export class TrackingPreview {
     for (const hand of hands) {
       if (!hand.observed) continue
       const landmarks = hand.landmarks.map(pixel)
-      const color = handColors[(Number(hand.id.slice(5)) - 1) % handColors.length] ?? handColors[0]
+      const color = trackingHandColor(hand.id)
       ctx.lineCap = 'round'
       ctx.lineWidth = 5 * scale
       ctx.strokeStyle = color

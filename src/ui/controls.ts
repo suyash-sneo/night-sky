@@ -3,7 +3,7 @@ import {
 } from '../config/settings.ts'
 import type { InputMode } from '../input/input-router.ts'
 import type { CameraMapping } from '../perception/coordinate-mapper.ts'
-import { CameraControls } from './camera-controls.ts'
+import { CameraControls, type CameraInteractionDiagnostics } from './camera-controls.ts'
 
 const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
@@ -21,6 +21,10 @@ const icons = {
   window: icon('<path d="M8 4v4H4m12-4v4h4M4 16h4v4m12-4h-4v4"/>'),
   reset: icon('<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>'),
   arrow: icon('<path d="M7 17 17 7M9 7h8v8"/>'),
+  fist: icon('<path d="M4 11V8a2 2 0 0 1 4 0V6a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v2a2 2 0 0 1 4 0v6c0 4-3 6-7 6H9c-3 0-5-2-5-5l-2-3a2 2 0 0 1 3-2l3 2h4"/><path d="M8 8v2m4-3v4m4-2v5"/>'),
+  palm: icon('<path d="M8 21c-2-2-4-4-6-7a1.8 1.8 0 0 1 2.6-2.4L7 14V6a1.5 1.5 0 0 1 3 0v6-9a1.5 1.5 0 0 1 3 0v9-8a1.5 1.5 0 0 1 3 0v8-5a1.5 1.5 0 0 1 3 0v8c0 3-2 5-3 6Z"/>'),
+  pinch: icon('<path d="M9 21c-2-2-3-5-3-8l1-7a1.5 1.5 0 0 1 3 .5L10 11l3-3a2 2 0 0 1 3 2.5l-3 4h2l4-7a1.5 1.5 0 0 1 2.5 1.5L19 17l-4 4Z"/><path d="m6 13-2-2a2 2 0 0 0-3 2l5 5m6-5 4-8a1.5 1.5 0 0 1 2.6 1.4L15 13"/>'),
+  swipe: icon('<path d="M7 20c-1-2-3-4-3-7V7a1.1 1.1 0 0 1 2.2 0v5-8a1.1 1.1 0 0 1 2.2 0v8-9a1.1 1.1 0 0 1 2.2 0v9-6a1.1 1.1 0 0 1 2.2 0v10l2-3a1.4 1.4 0 0 1 2.4 1.4l-3 6H7Z"/><path d="M17 6h6m-2-2 2 2-2 2M17 10h4"/>'),
 }
 
 const sliderLabels: Record<SliderKey, string> = {
@@ -30,7 +34,13 @@ const backgroundLabels: Record<Background, string> = { 'dark-dust': 'Dark dust',
 const effectLabels: Record<EffectType, string> = {
   gravity: 'Gravity', repulsion: 'Repulsion', meteor: 'Meteor', nebula: 'Nebula',
 }
-const inputLabels: Record<InputMode, string> = { mouse: 'Mouse', 'camera-manual': 'Camera Manual' }
+const inputLabels: Record<InputMode, string> = { mouse: 'Mouse', 'camera-manual': 'Camera Manual', 'camera-gestures': 'Camera Gestures' }
+const gestureReference = [
+  { effect: 'gravity', gesture: 'Hold fist', icon: icons.fist },
+  { effect: 'repulsion', gesture: 'Hold open palm', icon: icons.palm },
+  { effect: 'nebula', gesture: 'Pinch thumb & index', icon: icons.pinch },
+  { effect: 'meteor', gesture: 'Quick palm swipe', icon: icons.swipe },
+] as const
 
 interface ControlActions {
   change(settings: Settings): void
@@ -63,6 +73,9 @@ export class Controls {
   private readonly displayStatus: HTMLElement
   private readonly environment: HTMLDetailsElement
   private readonly interactionHint: HTMLElement
+  private readonly effectControls: HTMLElement
+  private readonly gestureControls: HTMLElement
+  private readonly gestureCards: NodeListOf<HTMLElement>
   readonly camera: CameraControls
   inputMode: InputMode = 'mouse'
 
@@ -83,7 +96,7 @@ export class Controls {
           ${Object.entries(inputLabels).map(([mode, label]) => `
             <label class="effect-option">
               <input type="radio" name="input-source" value="${mode}" ${mode === 'mouse' ? 'checked' : ''}>
-              <span class="effect-face">${label}</span>
+              <span class="effect-face"><span>${label.replace('Camera ', 'Camera<br>')}</span></span>
             </label>`).join('')}
         </div>
       </fieldset>
@@ -118,6 +131,18 @@ export class Controls {
         <p class="interaction-hint">Click or drag in the sky</p>
       </fieldset>
 
+      <fieldset class="gesture-controls" data-gesture-reference hidden>
+        <legend>Gesture controls</legend>
+        <div class="gesture-grid">
+          ${gestureReference.map(({ effect, gesture, icon }) => `
+            <div class="gesture-card" data-gesture-effect="${effect}">
+              ${icon}
+              <div><strong>${effectLabels[effect]}</strong><span>${gesture}</span></div>
+            </div>`).join('')}
+        </div>
+        <p class="interaction-hint">Effects follow gestures. Relax hand to release.</p>
+      </fieldset>
+
       <footer class="panel-section">
         <div class="panel-actions">
           <button type="button" data-action="pause" title="Pause (Space)"></button>
@@ -137,7 +162,10 @@ export class Controls {
     this.skyStatus = this.panel.querySelector<HTMLElement>('[data-status=sky]')!
     this.displayStatus = this.panel.querySelector<HTMLElement>('[data-status=display]')!
     this.environment = this.panel.querySelector('.environment-controls')!
-    this.interactionHint = this.panel.querySelector('.interaction-hint')!
+    this.effectControls = this.panel.querySelector('.effect-controls')!
+    this.interactionHint = this.effectControls.querySelector('.interaction-hint')!
+    this.gestureControls = this.panel.querySelector('[data-gesture-reference]')!
+    this.gestureCards = this.gestureControls.querySelectorAll('[data-gesture-effect]')
 
     const { signal } = this.abort
     const inputControls = this.panel.querySelector('.input-controls')!
@@ -214,11 +242,24 @@ export class Controls {
     const input = this.panel.querySelector<HTMLInputElement>(`[name=input-source][value=${mode}]`)!
     input.checked = true
     const useCamera = mode !== 'mouse'
+    const useGestures = mode === 'camera-gestures'
     this.panel.classList.toggle('camera-input', useCamera)
+    this.panel.classList.toggle('gesture-input', useGestures)
     this.environment.open = !useCamera
     this.interactionHint.textContent = useCamera ? 'Choose an effect with 1–4.' : 'Click or drag in the sky'
-    this.camera.setSelected(useCamera)
+    this.effectControls.hidden = useGestures
+    this.gestureControls.hidden = !useGestures
+    this.camera.setMode(mode)
     this.actions.selectInput(mode)
+  }
+
+  refreshArm(available: boolean, diagnostics: CameraInteractionDiagnostics, paused: boolean, editing: boolean) {
+    this.camera.refreshArm(available, diagnostics, paused, editing)
+    if (this.inputMode !== 'camera-gestures' || !('hands' in diagnostics)) return
+    const active = diagnostics.hands.filter((hand) => hand.state === 'active' || hand.state === 'cooldown')
+    this.gestureCards.forEach((card) => {
+      card.toggleAttribute('data-active', active.some((hand) => hand.effect === card.dataset.gestureEffect))
+    })
   }
 
   showSkyStatus(message: string) {
@@ -354,7 +395,7 @@ export class Controls {
     else if (key === 'r') this.reset()
     else if (key === 'c') this.actions.toggleCamera()
     else if (key === 'g' && this.inputMode !== 'mouse') this.actions.toggleArm()
-    else if (/^[1-4]$/.test(key)) this.setEffect(effects[Number(key) - 1])
+    else if (/^[1-4]$/.test(key) && this.inputMode !== 'camera-gestures') this.setEffect(effects[Number(key) - 1])
     else return
     event.preventDefault()
   }

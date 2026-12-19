@@ -3,6 +3,7 @@ import { defaults, type Settings } from '../config/settings.ts'
 import { Panorama } from '../scene/panorama.ts'
 import type { InputProvider, Position } from '../input/pointer.ts'
 import { Phenomena, phenomenaDepth } from '../effects/phenomena.ts'
+import type { StarForce } from '../effects/forces.ts'
 import { Stars } from '../scene/stars.ts'
 
 export class Cosmos {
@@ -91,15 +92,23 @@ export class Cosmos {
     const brightness = this.settings.brightness / defaults.brightness
     this.panorama.update(this.camera.position, this.travel, this.settings.milkyWay, brightness, this.settings.background)
     const dt = this.paused ? 0 : delta
-    const active = samples.find((sample) => sample.active || sample.pressed)
-    const effect = this.settings.effect
-    const slope = active ? this.viewportSlope(active.position) : undefined
-    const force = dt > 0 && active && slope && (effect === 'gravity' || effect === 'repulsion')
-      ? { effect, ...slope, intensity: active.intensity }
-      : undefined
-    this.stars.update(this.travel, this.camera.position, this.elapsed, this.settings.density, this.settings.twinkle, brightness, dt, force)
-    this.phenomena.update(dt, this.camera.position, brightness, effect, active,
-      (slope?.slopeX ?? 0) * phenomenaDepth, (slope?.slopeY ?? 0) * phenomenaDepth, this.camera.aspect)
+    const forces: StarForce[] = []
+    const emitters = samples.filter((sample) => sample.active || sample.pressed).slice(0, 2).map((sample) => {
+      const effect = sample.effect ?? this.settings.effect
+      const slope = this.viewportSlope(sample.position)
+      if (dt > 0 && (effect === 'gravity' || effect === 'repulsion')) {
+        forces.push({ effect, ...slope, intensity: sample.intensity })
+      }
+      return { effect, sample, x: slope.slopeX * phenomenaDepth, y: slope.slopeY * phenomenaDepth }
+    })
+    const totalIntensity = forces.reduce((sum, force) => sum + force.intensity, 0)
+    if (totalIntensity > 1.6) {
+      for (const force of forces) force.intensity *= 1.6 / totalIntensity
+    }
+    this.stars.update(this.travel, this.camera.position, this.elapsed, this.settings.density, this.settings.twinkle, brightness, dt, forces[0], forces[1])
+    const [primary, secondary] = emitters
+    this.phenomena.update(dt, this.camera.position, brightness, primary?.effect ?? this.settings.effect,
+      primary?.sample, primary?.x, primary?.y, this.camera.aspect, secondary)
     this.renderer.render(this.scene, this.camera)
   }
 

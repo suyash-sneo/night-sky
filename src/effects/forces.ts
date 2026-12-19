@@ -22,7 +22,7 @@ export class StarMotion {
     this.state.fill(0, index * 4, index * 4 + 4)
   }
 
-  step(index: number, x: number, y: number, depth: number, dt: number, force?: StarForce) {
+  step(index: number, x: number, y: number, depth: number, dt: number, force?: StarForce, secondaryForce?: StarForce) {
     const i = index * 4
     let offsetX = this.state[i]
     let offsetY = this.state[i + 1]
@@ -30,17 +30,22 @@ export class StarMotion {
     let vy = this.state[i + 3]
     let ax = -20 * offsetX
     let ay = -20 * offsetY
-    if (force) {
-      const dx = force.slopeX - (x / depth + offsetX)
-      const dy = force.slopeY - (y / depth + offsetY)
+    // Both forces use the same pre-step position, independent of hand order.
+    let current = force ?? secondaryForce
+    if (!force) secondaryForce = undefined
+    while (current) {
+      const dx = current.slopeX - (x / depth + offsetX)
+      const dy = current.slopeY - (y / depth + offsetY)
       const radius = Math.hypot(dx, dy)
       if (radius < 0.32) {
-        const falloff = (1 - radius / 0.32) ** 1.45 * force.intensity
-        const pull = (force.effect === 'gravity' ? 58 : -82) * falloff
-        const swirl = (force.effect === 'gravity' ? 32 : 5) * falloff
+        const falloff = (1 - radius / 0.32) ** 1.45 * current.intensity
+        const pull = (current.effect === 'gravity' ? 58 : -82) * falloff
+        const swirl = (current.effect === 'gravity' ? 32 : 5) * falloff
         ax += pull * dx - swirl * dy
         ay += pull * dy + swirl * dx
       }
+      current = secondaryForce
+      secondaryForce = undefined
     }
     const damping = Math.exp(-5.2 * dt)
     vx = Math.min(1, Math.max(-1, (vx + ax * dt) * damping))

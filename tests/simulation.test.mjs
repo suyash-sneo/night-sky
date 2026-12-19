@@ -109,3 +109,72 @@ test('particle allocation remains bounded and emits deterministic quick taps', (
   assert.deepEqual(pose(), initial)
   layer.dispose()
 })
+
+test('two separated forces act independently and mixed forces are order independent', () => {
+  const left = { effect: 'gravity', slopeX: -.5, slopeY: 0, intensity: .8 }
+  const right = { effect: 'repulsion', slopeX: .5, slopeY: 0, intensity: .8 }
+  const first = new StarMotion(2)
+  const reordered = new StarMotion(2)
+  for (let tick = 0; tick < 180; tick++) {
+    first.step(0, -40, 0, 100, 1 / 60, left, right)
+    first.step(1, 60, 0, 100, 1 / 60, left, right)
+    reordered.step(0, -40, 0, 100, 1 / 60, right, left)
+    reordered.step(1, 60, 0, 100, 1 / 60, right, left)
+  }
+  assert.ok(first.offsetX(0) < 0 && first.offsetX(1) > 0)
+  for (const index of [0, 1]) {
+    assert.ok(Math.abs(first.offsetX(index) - reordered.offsetX(index)) < .00001)
+    assert.ok(Math.abs(first.offsetY(index) - reordered.offsetY(index)) < .00001)
+    assert.ok(Math.abs(first.offsetX(index)) <= .321)
+  }
+})
+
+test('two emitters keep independent cooldowns and mixed effects when hand order changes', () => {
+  const layer = new Phenomena()
+  const camera = new Vector3()
+  const left = { id: 'hand-1', active: true, pressed: false, intensity: 1, velocity: { x: 0, y: 0 } }
+  const right = { ...left, id: 'hand-2' }
+  const first = { effect: 'gravity', sample: left, x: -10, y: 0 }
+  const second = { effect: 'repulsion', sample: right, x: 10, y: 0 }
+  const step = ({ effect, sample, x, y }, other) => layer.update(.01, camera, 1, effect, sample, x, y, 1, other)
+  step(first)
+  step(first, second)
+  assert.equal(layer.mesh.geometry.instanceCount, 2)
+  step(second, first)
+  assert.equal(layer.mesh.geometry.instanceCount, 2)
+  const pose = layer.mesh.geometry.getAttribute('pose').array
+  assert.deepEqual([pose[0], pose[3], pose[4], pose[7]], [-10, 2, 10, 3])
+  layer.dispose()
+})
+
+test('two nebula brushes respect scale, intensity and the shared particle cap while preserving meteor events', () => {
+  const layer = new Phenomena()
+  const camera = new Vector3()
+  const left = { id: 'hand-1', active: true, pressed: false, intensity: .5, brushScale: .75, velocity: { x: 0, y: 0 } }
+  const right = { ...left, id: 'hand-2', intensity: 1, brushScale: 1.4 }
+  const first = { effect: 'nebula', sample: left, x: -10, y: 0 }
+  const second = { effect: 'nebula', sample: right, x: 10, y: 0 }
+  const step = ({ effect, sample, x, y }, other) => layer.update(1 / 120, camera, 1, effect, sample, x, y, 1, other)
+  step(first, second)
+  assert.equal(layer.mesh.geometry.instanceCount, 2)
+  const style = layer.mesh.geometry.getAttribute('style').array
+  assert.ok(Math.abs(style[4] / style[0] - 1.4 / .75) < .00001)
+  assert.ok(Math.abs(style[6] / style[2] - 2) < .00001)
+  for (let tick = 0; tick < 500 && layer.mesh.geometry.instanceCount < 52; tick++) step(first, second)
+  assert.equal(layer.mesh.geometry.instanceCount, 52)
+  const meteor = (id, x, direction) => ({
+    effect: 'meteor', x, y: 0,
+    sample: { id, active: false, pressed: true, intensity: 1, velocity: { x: direction, y: 0 } },
+  })
+  step(meteor('event-1', -10, 1), meteor('event-2', 10, -1))
+  assert.equal(layer.mesh.geometry.instanceCount, 52)
+  const pose = layer.mesh.geometry.getAttribute('pose').array
+  const meteors = []
+  for (let i = 0; i < layer.mesh.geometry.instanceCount * 4; i += 4) {
+    if (pose[i + 3] === 0) meteors.push(pose[i + 2])
+  }
+  assert.equal(meteors.length, 2)
+  assert.ok(meteors.some((angle) => Math.abs(angle) < .00001))
+  assert.ok(meteors.some((angle) => Math.abs(Math.abs(angle) - Math.PI) < .00001))
+  layer.dispose()
+})

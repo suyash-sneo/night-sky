@@ -38,14 +38,14 @@ canvas { touch-action: none; }
 }
 .control-panel button:hover, .effect-face:hover { background: #252740; }
 .control-panel :focus-visible, .effect-option input:focus-visible + span { outline: 2px solid #bcaaff; outline-offset: 2px; }
-.panel-section, .effect-controls, .input-controls { margin: 13px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid #303249; }
-.effect-controls legend, .input-controls legend, .environment-controls > summary {
+.panel-section, .effect-controls, .input-controls, .gesture-controls { margin: 13px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid #303249; }
+.effect-controls legend, .input-controls legend, .gesture-controls legend, .environment-controls > summary {
   color: #b2b2ce;
   font-size: 11px;
   font-weight: 650;
   letter-spacing: .06em;
 }
-.effect-controls legend, .input-controls legend { padding: 0 7px 0 0; }
+.effect-controls legend, .input-controls legend, .gesture-controls legend { padding: 0 7px 0 0; }
 .input-controls { padding-top: 5px; }
 .environment-controls > summary { cursor: pointer; }
 .environment-controls[open] > summary { margin-bottom: 8px; }
@@ -62,9 +62,26 @@ canvas { touch-action: none; }
 .slider-control { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; margin-bottom: 7px; }
 .slider-control output { color: #b2b2ce; font-variant-numeric: tabular-nums; }
 .slider-control input { grid-column: 1 / -1; width: 100%; margin: 1px 0; accent-color: #a48cf6; cursor: pointer; }
-.effect-grid, .panel-actions, .source-grid { display: grid; gap: 6px; }
+.effect-grid, .panel-actions, .source-grid, .gesture-grid { display: grid; gap: 6px; }
 .effect-grid { grid-template-columns: repeat(2, 1fr); }
-.source-grid { grid-auto-flow: column; grid-auto-columns: 1fr; }
+.source-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.source-grid .effect-face { min-height: 26px; padding: 4px; font-size: 11px; line-height: 1.2; text-align: center; }
+.gesture-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gesture-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid #303249;
+  border-radius: 6px;
+  background: #17182a;
+}
+.gesture-card svg { flex-shrink: 0; width: 21px; height: 21px; color: #bcaaff; }
+.gesture-card div { display: grid; gap: 1px; }
+.gesture-card strong { font-size: 11px; font-weight: 650; line-height: 1.2; }
+.gesture-card span { color: #b2b2ce; font-size: 10px; line-height: 1.2; }
+.gesture-card[data-active] { border-color: #648e7e; background: #253e38; }
+.gesture-card[data-active] svg, .gesture-card[data-active] strong { color: #a8e8c8; }
 .panel-actions { grid-template-columns: 1fr 1.4fr 1fr; }
 .effect-option { position: relative; }
 .effect-option input { position: absolute; opacity: 0; pointer-events: none; }
@@ -76,7 +93,8 @@ canvas { touch-action: none; }
 .panel-meta kbd { color: #e1e2ef; }
 .panel-heading h1 { font-size: 16px; font-weight: 660; letter-spacing: -.025em; }
 .camera-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.camera-input .panel-section, .camera-input .effect-controls { margin-top: 10px; padding-top: 8px; }
+.control-panel.camera-input { width: min(320px, calc(100% - 36px)); }
+.camera-input .panel-section, .camera-input .effect-controls, .camera-input .gesture-controls { margin-top: 7px; padding-top: 7px; }
 .camera-input .input-controls { margin-top: 10px; }
 .arm-actions { display: grid; gap: 5px; margin-top: 8px; }
 .arm-status { color: #d4d0e7; font-size: 11px; }
@@ -119,6 +137,23 @@ canvas { touch-action: none; }
 .camera-metrics dd { margin: 0; color: #e1e2ef; text-align: right; font-variant-numeric: tabular-nums; }
 .camera-reading, .camera-setup { margin: 5px 0 0; color: #b2b2ce; font-size: 11px; }
 .camera-reading { white-space: pre-line; font-variant-numeric: tabular-nums; }
+.camera-gesture-hands { margin-top: 5px; color: #b2b2ce; font-size: 11px; }
+.gesture-hand { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+.gesture-hand + .gesture-hand { margin-top: 3px; }
+.gesture-hand-pose { min-width: 0; }
+.gesture-hand-pose::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 1px 0;
+  border-radius: 50%;
+  background: var(--hand-color);
+}
+.gesture-hand strong { flex-shrink: 0; font-size: 11px; font-weight: 600; color: #d4d0e7; }
+.gesture-hand:is([data-state=active], [data-state=cooldown]) strong { color: #9ce5bd; }
+.gesture-input .camera-preview { width: min(100%, calc(135px * var(--camera-aspect, 1.333))); }
+.gesture-input .gesture-controls .interaction-hint { font-size: 11px; }
 .camera-orientation { display: flex; gap: 12px; }
 .camera-region { display: grid; gap: 5px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
 .camera-region label { display: flex; align-items: center; justify-content: space-between; gap: 3px; }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CameraInputProvider } from '../src/input/camera-provider.ts'
+import { GestureInputProvider } from '../src/input/gesture-provider.ts'
 import { InputRouter } from '../src/input/input-router.ts'
 import { PointerState } from '../src/input/pointer.ts'
 import { HandTracker, HOLD_GRACE_MS } from '../src/perception/hand-tracker.ts'
@@ -249,7 +250,8 @@ test('input router cancels both sources on mode or readiness changes and uses mo
   const pointer = new PointerState()
   const mouse = { cancel: () => pointer.cancel(), sample: (now) => [pointer.sample(now)], dispose: () => pointer.cancel() }
   const camera = new CameraInputProvider()
-  const router = new InputRouter(mouse, camera)
+  const gestures = new GestureInputProvider()
+  const router = new InputRouter(mouse, camera, gestures)
   pointer.press({ x: .5, y: .5 }, 1)
   assert.equal(router.sample(2)[0].id, 'mouse')
   router.setMode('camera-manual', 3)

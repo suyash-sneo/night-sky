@@ -1,6 +1,7 @@
 import { defaults, loadSettings, saveSettings } from './config/settings.ts'
 import { Cosmos } from './engine/cosmos.ts'
 import { CameraInputProvider } from './input/camera-provider.ts'
+import { GestureInputProvider } from './input/gesture-provider.ts'
 import { InputRouter } from './input/input-router.ts'
 import { MouseInput } from './input/pointer.ts'
 import { CameraSource } from './perception/camera-source.ts'
@@ -20,6 +21,7 @@ const initial = storage ? loadSettings(storage) : { ...defaults }
 const initialMapping = storage ? loadCameraMapping(storage) : defaultCameraMapping
 const tracker = new HandTracker(initialMapping)
 const manual = new CameraInputProvider()
+const gestures = new GestureInputProvider()
 manual.setEffect(initial.effect, performance.now())
 let cosmos: Cosmos | undefined
 let router: InputRouter | undefined
@@ -38,18 +40,30 @@ function cancelInteraction() {
 function disarm() {
   cancelInteraction()
   manual.setArmed(false, performance.now())
+  gestures.setArmed(false, performance.now())
+}
+
+function selectedCameraInput() {
+  return controls.inputMode === 'camera-gestures' ? gestures : manual
+}
+
+function cancelCameraInput() {
+  const now = performance.now()
+  manual.cancel(now)
+  gestures.cancel(now)
+}
+
+function cameraReady() {
+  return Boolean(router && router.mode !== 'mouse' && !paused && !contextStatus)
 }
 
 function refreshArm() {
-  controls.camera.refreshArm(
-    router?.mode === 'camera-manual' && !paused && !contextStatus,
-    manual.diagnostics, paused, editing,
-  )
+  controls.refreshArm(cameraReady(), selectedCameraInput().diagnostics, paused, editing)
 }
 
 const controls = new Controls(host, initial, initialMapping, {
   change(settings) {
-    manual.cancel(performance.now())
+    cancelCameraInput()
     selectedEffect = settings.effect
     manual.setEffect(settings.effect, performance.now())
     cosmos?.setSettings(settings)
@@ -72,7 +86,7 @@ const controls = new Controls(host, initial, initialMapping, {
   },
   setEditing(value) {
     editing = value
-    manual.cancel(performance.now())
+    cancelCameraInput()
     refreshArm()
   },
   changeMapping(mapping) {
@@ -81,15 +95,16 @@ const controls = new Controls(host, initial, initialMapping, {
     if (storage) saveCameraMapping(storage, mapping)
   },
   toggleArm() {
-    if (router?.mode !== 'camera-manual' || paused || contextStatus || editing) return
-    manual.setArmed(!manual.diagnostics.armed, performance.now())
+    if (!cameraReady() || editing) return
+    const provider = selectedCameraInput()
+    provider.setArmed(!provider.diagnostics.armed, performance.now())
     refreshArm()
   },
   toggleCamera() {
     if (camera.status.phase === 'starting' || camera.status.phase === 'tracking') {
       camera.stop()
     } else {
-      controls.selectInput('camera-manual')
+      if (controls.inputMode === 'mouse') controls.selectInput('camera-manual')
       void camera.start('GPU')
     }
   },
@@ -105,10 +120,11 @@ const camera = new CameraSource({
   },
   onFrame(frame) {
     const hands = tracker.update(frame)
-    if (!paused && !editing && !contextStatus && router?.mode === 'camera-manual') {
-      manual.update(hands, frame.capturedAtMs)
+    const provider = selectedCameraInput()
+    if (!editing && cameraReady()) {
+      provider.update(hands, frame.capturedAtMs)
     }
-    controls.camera.draw(frame, hands, manual.diagnostics.primaryHandId)
+    controls.camera.draw(frame, hands, provider.diagnostics.primaryHandId)
   },
 })
 const cameraStats = () => camera.stats
@@ -148,7 +164,7 @@ try {
     panoramaStatus = unavailable ? 'Milky Way image unavailable. Showing simulated stars.' : ''
     controls.showSkyStatus(contextStatus || panoramaStatus)
   })
-  router = new InputRouter(new MouseInput(cosmos.canvas), manual)
+  router = new InputRouter(new MouseInput(cosmos.canvas), manual, gestures)
   cosmos.input = {
     sample(now) {
       lastReading ??= now
@@ -160,10 +176,10 @@ try {
       }
       const samples = router?.sample(now) ?? []
       controls.camera.refreshTrackingState(now)
-      const diagnostics = manual.diagnostics
-      controls.camera.refreshArm(router?.mode === 'camera-manual' && !paused && !contextStatus, diagnostics, paused, editing)
+      const diagnostics = selectedCameraInput().diagnostics
+      controls.refreshArm(cameraReady(), diagnostics, paused, editing)
       controls.camera.refreshDiagnostics(now, contextStatus ? 0 : renderFps, cameraStats, diagnostics, selectedEffect)
-      return paused || contextStatus || (editing && router?.mode === 'camera-manual') ? [] : samples
+      return paused || contextStatus || (editing && router?.mode !== 'mouse') ? [] : samples
     },
     dispose() { router?.dispose() },
   }
