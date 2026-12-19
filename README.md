@@ -37,7 +37,7 @@ Try a fist with one hand and a pinch with the other. Each hand controls its own 
 
 The open palm is an active gesture. Keep your fingers relaxed or move your hands out of the box for an undisturbed sky. **G** disables interaction while keeping the preview available. **C** stops capture. **H** hides the entire panel and cursor, and **F** toggles fullscreen.
 
-If a gesture stops after switching windows, enable effects again and briefly relax your hand in view. Check the status beside the hand in the panel. The percentage describes the model's pose prediction. It does not measure whether your hand is being tracked accurately. Pinch and swipe are inferred from the fingertip gap and palm motion, respectively.
+After a real loss of tracking (more than about 220 ms), a cancel or a disarm, the pose you were holding is blocked so it cannot replay at a stale position. Relax your hand briefly, or simply keep holding the gesture steadily for about half a second and it re-arms as a fresh gesture. A single missed camera frame no longer interrupts a hold. If a gesture stops after switching windows, enable effects again. Check the status beside the hand in the panel. The percentage describes the model's pose prediction. It does not measure whether your hand is being tracked accurately. Pinch and swipe are inferred from the fingertip gap and palm motion, respectively.
 
 Use **Mouse** or **Camera Manual** to choose a specific effect with **1–4**. Camera Gestures ignores these keys. Switching between the camera modes keeps the same stream and turns effects off until you enable them again.
 
@@ -56,7 +56,9 @@ Video and landmarks stay in memory on this device. The app saves only sky prefer
 ### Camera troubleshooting
 
 - **The preview follows my hand but nothing happens**. Click **Enable effects (G)** if you see **Preview only**. Switching windows, pausing and resetting turn effects off. Once enabled, relax your fingers in the marked rectangle before trying another gesture. If hands overlap and the tracker loses their identities, separate them and relax both hands in view.
-- **Meteor won't launch**. In Camera Gestures, hold an open palm still for a moment, then sweep quickly across at least a fifth of the box. In Camera Manual, select Meteor and pinch. Release and pinch again to launch another.
+- **The panel keeps saying "Relax or hold"**. That hand lost tracking or was canceled while holding a pose. Relax your fingers for a moment, or keep holding the same pose steadily for about half a second. Open **Diagnostics** to see the reason line for each hand.
+- **"Hand lost" while the hand is clearly in the preview**. Open **Diagnostics**. If the skeleton is missing in the preview and **Detection** counts `none`, the model did not detect the hand (often an edge-on palm, motion blur or low light). If the hand line says `out of ROI`, move it inside the dashed box. `ambiguous track` means two hands overlapped. `stale` or `lost` with a low **Inference rate** means frames are arriving late; close other GPU-heavy apps or screen recorders.
+- **Meteor won't launch**. In Camera Gestures, hold an open palm still for a moment, then sweep quickly across about 15% of the box. A blurred mid-swipe frame no longer cancels the swipe. The diagnostics hand line shows the swipe displacement and speed against the thresholds below it. In Camera Manual, select Meteor and pinch. Release and pinch again to launch another.
 - **Permission denied**. In Chrome, open site settings beside the address bar and allow Camera for the exact address you opened. In macOS, open System Settings → Privacy & Security → Camera and enable Chrome. Reopen Chrome if prompted and retry.
 - **Wrong camera or camera busy**. Select the built-in FaceTime camera in Chrome's camera settings, close other apps using it and try again. Chrome may withhold device names until permission is granted.
 - **Tracking lost or jittery**. Face a soft light, keep your wrist and fingertips visible and separate overlapping hands. A smaller interaction area requires less reach but magnifies small movements. The RGB camera needs light and may struggle in a dark bedroom.
@@ -66,12 +68,14 @@ Video and landmarks stay in memory on this device. The app saves only sky prefer
 
 The settings panel has live sliders for travel speed, star density, star size, sky brightness, Milky Way intensity, and twinkling. Lower **Star size** for finer points or raise it for a mix with more large stars. At zero travel speed the camera stays still. At zero twinkling the stars hold their brightness. Use **Background** to choose **Dark dust**, the default with fewer photographed points and a dimmer Milky Way, or **Original** for the brighter ESO photo. The Milky Way slider adjusts either background. The app saves the background, sliders, and selected effect in local storage where available.
 
+The **Effects** section tunes every input mode at once without changing gesture thresholds: **Effect intensity** (visibility and force strength), **Effect radius** (vortex, shockwave and brush size; 50% means a gravity radius of 27% and a repulsion radius of 30% of the shorter screen side, and a nebula brush of 12%), and **Trail persistence** (nebula lifetime from 2 to 5 s, plus slightly longer tracers and meteors). **Idle meteors** adds a rare autonomous meteor every 14–38 s. It is off by default and should stay off during gesture trials so automatic meteors are never mistaken for recognized swipes. **Defaults** restores these four values; **Reset** restores everything and never enables the camera or effects.
+
 | Action | Input |
 | --- | --- |
-| Gravity | Select Gravity or press **1**, then hold and drag the left mouse button. Nearby stars pull inward and swirl. |
-| Repulsion | Select Repulsion or press **2**, then hold and drag. A ripple pushes nearby stars outward. |
-| Meteor | Select Meteor or press **3**, then click for one meteor or drag for a limited stream. |
-| Nebula | Select Nebula or press **4**, then hold and drag to paint wisps that dissipate. |
+| Gravity | Select Gravity or press **1**, then hold and drag the left mouse button. A small spiral vortex forms; nearby stars orbit and cluster around a bright core and drift back over ~1.5 s after release. |
+| Repulsion | Select Repulsion or press **2**, then hold and drag. A soft blue wavefront expands once and the stars clear out of the area while you hold. |
+| Meteor | Select Meteor or press **3**, then click for one meteor or drag for a limited stream. The meteor follows the direction you were moving. |
+| Nebula | Select Nebula or press **4**, then hold and drag to paint layered violet and blue gas with embedded sparks. Fresh gas is brightest; older gas drifts and fades. |
 | Start or stop capture | **C** starts the selected camera mode or stops the current stream. From Mouse it starts Camera Manual. Starting the camera leaves effects disarmed. |
 | Enable or disable effects | **G** in either camera mode toggles interaction while tracking. Relax your hand before beginning another gesture. |
 | Change travel speed | Scroll over the sky or use the Travel speed slider. |
@@ -90,7 +94,10 @@ Connect the projector by HDMI and configure it as an extended Mac display. Keep 
 
 - An ESO all-sky photograph wraps around a camera-centered sphere. The settings panel reports an image load failure and the generated stars remain visible. The bundled asset, license, and exact regeneration command are documented in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md).
 - Up to 7,400 generated points share one geometry. Depth-dependent size, muted star colors, and per-star twinkling create the baseline. Each star varies at its own pace and phase, with brighter peaks to make the twinkle visible at the default setting. The camera drifts laterally while traveling forward. Stars fade near the ends of their depth range and hold fixed lateral anchors between recycles. The default seed is `starSeed` in `src/config/settings.ts`. Change that constant and reload to use a different seeded sky. For tests or custom engine entry points, `Stars.reset(seed)` takes an explicit integer.
-- Star offsets are kept in bounded arrays, and spring damping restores their baseline positions. One 52-slot instanced batch draws the trails, clouds, and local glows. The effects leave the panoramic photo unchanged.
+- Star offsets are kept in bounded arrays. Gravity applies a softened inward pull (zero at the core, so stars orbit instead of collapsing into one pixel) plus a bounded swirl; repulsion applies a smooth radial push. Inside an active field the baseline spring is partly relieved. Outside it, a critically damped spring returns each star toward its *current* baseline in about 1.5 s with no overshoot. Displaced stars glow slightly brighter so motion reads at a distance.
+- `src/effects/phenomena.ts` is the single renderer for all effects, whatever the input. Each source becomes a field with a smooth envelope (about 0.25 s attack, 0.16 s release for forces), and bounded pools hold meteors (12), shockwaves (10), nebula puffs (620) and sparks/tracers (1,150) in one instanced draw. Deliberate meteors and nebula puffs recycle their oldest particle when a pool is full; decorative tracers are dropped instead. The effects leave the panoramic photo unchanged.
+- `src/scene/dust.ts` adds 150 very faint, slowly drifting motes in the near field. A slow time-based camera glide (independent of travel speed) gives near stars and dust gentle parallax against the distant photograph.
+- `src/config/effects.ts` documents every visual tuning value in one place.
 - The mouse adapter confines pointer presses to the canvas and reports position, velocity, active state, and a latched press flag. Coordinates run from 0 to 1 with the origin at the viewport’s upper-left and positive Y downward. A tap between frames survives for one sample. The renderer converts the normalized position into a perspective ray and intersects it with the star or effect depth plane. The selected effect remains an environment setting independent of the input provider.
 
 The default controls use 15% travel speed, 65% star density, 50% star size, 75% brightness, 60% Milky Way intensity, and 20% twinkling. The drawing buffer caps device pixel ratio at 1.5 and total pixels near 2.5 million to limit GPU work on high-resolution displays. Dark dust uses a locally filtered version of the same ESO panorama. It suppresses small bright points from the photograph while retaining the Milky Way’s dust lanes.
@@ -100,7 +107,7 @@ The default controls use 15% travel speed, 65% star density, 50% star size, 75% 
 - `src/perception/camera-source.ts` owns one video stream. It prefers 640 × 480 at 30 fps and uses the actual frame dimensions. It skips frames while inference is busy. Stopping closes the tracks, detaches the video and terminates the worker, including during startup.
 - `hand-detector.ts` and `detector.worker.ts` run a single MediaPipe Gesture Recognizer in VIDEO mode for up to two hands. The detector runs separately from the Three.js animation loop. The app processes landmark positions in 2D.
 - `hand-tracker.ts` associates hands by palm proximity and motion, using reliable handedness as a secondary cue. It smooths each palm and thumb–index midpoint separately. `coordinate-mapper.ts` applies orientation once and maps a rectangle covering the central 80% of each axis onto the full viewport. The camera preview uses the same transform. Stable IDs last only within a session.
-- `src/input/camera-provider.ts` uses the first eligible hand until tracking is lost. Gravity and Repulsion follow the palm. Meteor and Nebula follow the fingertip midpoint. The `manualPinch` thresholds compare the thumb–index gap with wrist-to-middle-knuckle length in image space. A ratio of 0.40 or above opens the fingers. A ratio of 0.25 or below for 80 ms starts a pinch. A closed-fist score of at least 0.60 vetoes activation. The tracker allows up to 130 ms of missing evidence for a hold and expires identities at 220 ms. Release and pinch again after loss, switching effects or editing controls.
+- `src/input/camera-provider.ts` uses the first eligible hand until tracking is lost. Gravity and Repulsion follow the palm. Meteor and Nebula follow the fingertip midpoint. The `manualPinch` thresholds compare the thumb–index gap with wrist-to-middle-knuckle length in image space. A ratio of 0.40 or above opens the fingers. A ratio of 0.25 or below for 80 ms starts a pinch. A closed-fist score of at least 0.60 vetoes activation. A hold continues, frozen in place, for up to 150 ms of missing evidence. At 220 ms the input is canceled and a fresh gesture is required. Track identities are retained for 500 ms so a returning hand keeps its label, but it is still treated as reacquired. Release and pinch again after loss, switching effects or editing controls.
 - `src/input/input-router.ts` passes samples from one provider into the existing effect engine. In Camera Manual with Meteor selected, a stationary pinch launches a single meteor. To prevent fingertip jitter from launching another, the manual provider requires at least 0.025 viewport units of movement at a speed of at least 0.08 viewport units per second for follow-up samples. The existing meteor cooldown still applies. Pause, reset and focus loss disable camera effects. Focus loss and switching tabs suspend inference but may leave the camera indicator on. Use **Stop Camera** to release the device.
 - `src/ui/camera-controls.ts` and `tracking-preview.ts` handle setup, overlays and diagnostics. At 30 fps the camera can produce more frames than the detector can consume. A skipped frame is preferable to a growing delay. Processing time starts at the browser's video callback, so it excludes sensor and display delays.
 
@@ -115,11 +122,14 @@ The default controls use 15% travel speed, 65% star density, 50% star size, 75% 
 | Pinch | 0.25 to enter, 0.40 to release, 100 ms dwell | Use the same size-normalized fingertip gap as manual input. A probable fist takes precedence over touching fingertips. |
 | Swipe | 150–350 ms, at least 15% displacement and 1 viewport unit/s | Measure the open palm's path in mapped coordinates. A straight swipe must cover at least 80% of its path length as net displacement. |
 | Swipe recovery | 600 ms | Let the palm settle or relax before swiping again. |
+| Swipe continuation | 2 rapid steps; Open_Palm ≥ 0.30 or 2 extended fingers | A swipe must start from a settled, confident open palm, but motion-blurred frames may continue it. Two rapid steps still reject a one-frame position spike. |
+| Dropout grace and loss | 150 ms and 220 ms | Brief misses keep a hold; sustained loss cancels and needs a fresh gesture. Nothing is emitted from frames older than the grace period. |
+| Re-entry | relax 85 ms, or a steady 400 ms re-hold | After real loss, cancel or disarm, the previously held pose is blocked until the hand relaxes or deliberately keeps holding it. The normal pose dwell then follows. |
 | Two-pinch brush size | 75–140% | Scale new wisps relative to the initial separation, with 100 ms smoothing. Start measuring once the pinches are at least 0.06 viewport units apart. |
 
-`src/perception/gesture-pose.ts` interprets a single observation. `gesture-swipe.ts` checks the short motion history and `gesture-recognizer.ts` handles holds, releases and one-shot events. Each hand can have one pending meteor. It is consumed once and expires after 130 ms. Both camera modes use `src/input/frame-timing.ts` to reject older frames and measure input delay.
+`src/perception/gesture-pose.ts` interprets a single observation. `gesture-swipe.ts` checks the short motion history and `gesture-recognizer.ts` handles holds, releases and one-shot events. Each hand can have one pending meteor. It is consumed once and expires after 150 ms. Both camera modes use `src/input/frame-timing.ts` to reject older frames and measure input delay.
 
-`src/input/gesture-provider.ts` matches up to two hands by their temporary tracking IDs. Its samples carry an effect and optional brush scale alongside normalized position and velocity. Camera images and landmarks stay outside the scene code. Each hand has an independent emission timer. Gravity and Repulsion act on the same star positions before each simulation step, with their combined intensity capped at 1.6. Both hands share the existing pool of 52 particles. A deliberate meteor can replace a fading particle if the pool is full.
+`src/input/gesture-provider.ts` matches up to two hands by their temporary tracking IDs. Its samples carry an effect and optional brush scale alongside normalized position and velocity. Camera images and landmarks stay outside the scene code. Each hand has an independent emission timer. Gravity and Repulsion act on the same star positions before each simulation step, with their combined intensity capped at 1.6. Both hands share the renderer's bounded pools. A deliberate meteor can replace the oldest meteor if its pool is full.
 
 ## Verification
 
@@ -130,6 +140,57 @@ npm run build
 ```
 
 The automated tests use simulated camera sessions and timestamped landmarks. They cover start and stop races, permission and model failure, frame scheduling, hand association, crossing, brief occlusion, calibration, velocity bounds, mouse input, settings, recovery, seeded stars and particle limits. They never require webcam access. Vite reports a size advisory for the main bundle. MediaPipe loads separately on camera startup.
+
+## Phase 3.5 refinement
+
+Phase 3.5 refines the existing app; it adds no new gestures, models, hardware or services. Baseline observations come from the December 19 screen recording; after-change results come from automated tests and from mouse input in Chrome on the development MacBook (Apple M3 Pro). No live webcam trials or projector checks were run for this phase (see **Not yet tested** below).
+
+### What changed and why
+
+- **"Relax your hand first" loop (observed for ~12 s at 0:17–0:29 in the recording).** The recognizer interrupted a hold whenever 130 ms passed without an observation, and the tracker marked a hand as *reacquired* after a 110 ms gap. At ~7–15 inference frames per second (likely while screen recording), a single late frame did both, and each interrupt added a "must release" block. Because an open palm is both the natural relaxed hand and the repulsion pose, a hand could stay blocked indefinitely. *Fix:* time-based grace (150 ms) and loss (220 ms) thresholds, reacquisition only after real loss, and a block that also lifts after a deliberate 400 ms re-hold. A regression test reproduces the original failure at ~7 fps and fails on the previous code.
+- **"Hand lost" while the hand is visible (0:20, 0:27).** In the sampled frame no skeleton is drawn, so the detector itself missed the hand (an edge-on palm). This is a detection limit, not a bug in the state machine. It is now distinguishable in Diagnostics, and its consequence is smaller: short misses no longer reset holds.
+- **Meteor not demonstrated.** Swipes required every frame to be a confident Open_Palm; motion blur during a fast swipe often lowers that label, which cleared the trajectory. Swipes now start from a settled confident palm and tolerate weaker open-hand frames. Stationary palms still never launch (tested over 3 s with jitter).
+- **Weak effects.** All four effects were rebuilt in the shared renderer, using mouse input and the concept frames as a visual A/B. See the screenshots below.
+
+### Before and after (mouse input, sky only, 1600 × 900)
+
+| Effect | Before | After |
+| --- | --- | --- |
+| Gravity (held 1.8 s) | [before](docs/phase-3.5/before-gravity.jpg) | [after](docs/phase-3.5/after-gravity.jpg) |
+| Repulsion (0.4 s after press) | [before](docs/phase-3.5/before-repulsion.jpg) | [after](docs/phase-3.5/after-repulsion-shock.jpg), [held 1.6 s](docs/phase-3.5/after-repulsion-held.jpg) |
+| Nebula (1.2 s stroke) | [before](docs/phase-3.5/before-nebula.jpg) | [after](docs/phase-3.5/after-nebula.jpg) |
+| Meteor | [before](docs/phase-3.5/before-meteor.jpg) | [after](docs/phase-3.5/after-meteor.jpg) |
+| Idle | — | [after](docs/phase-3.5/after-idle.jpg) |
+
+### Diagnostics
+
+With a camera running, open **Diagnostics** in the panel. It is hidden with the rest of the panel by **H**, so nothing appears in projection mode. Values are aggregated in memory; no video, images or landmark trajectories are recorded or exported, and nothing is logged per frame.
+
+- **Inference rate**, **Inference** and **Processing p50/p95**, **Input p50/p95** (frame age when consumed), **Render** (fps and frame-interval p50/p95).
+- **Frames**: frames dropped while inference was busy, and stale frames rejected (out of order, older than the grace period or from before a cancel).
+- **Detection**: frames with no hand, invalid landmark sets, detections that could not get a track, ambiguous associations and reacquisitions.
+- **Meteor events**: swipes emitted, events consumed and meteors drawn. Emitted and consumed should always match; a one-shot is never consumed twice.
+- One line per hand: track ID and handedness, observation age, ROI inclusion, raw model label and score, stabilized pose, pinch ratio, state (`neutral`, `candidate`, `active`, `releasing`, `swiping`, `cooldown`, `rearm-wait`, `ambiguous-pose`, `out-of-roi`, `invalid-landmarks`, `stale`, `lost`, `ambiguous-track`), the reason for the last transition, and live swipe displacement and speed. The current thresholds are listed below.
+
+### Measured results
+
+| Check | Result |
+| --- | --- |
+| Automated tests | 70 passing (60 before), including new regressions for low frame rate, short dropout vs. loss, re-entry, direct switching, motion-blurred swipes, stationary palms, consume-once counters, 30 s disarmed, two-hand force bounds, pause, stress and pool drain |
+| Render, mouse input, headless Chrome on M3 Pro (Metal), 1600 × 900 | idle 59.9 fps (p50 16.7 ms, p95 16.7 ms); gravity held 59.9 fps (p95 16.7 ms); continuous nebula painting 59.9 fps (p95 16.7 ms) |
+| Production build | passes |
+
+### Not yet tested (please run)
+
+The webcam, the projector and real fullscreen were **not** tested in this phase. The trial matrix from the brief should be run on the MacBook in the same lighting and posture as the recording: 10 attempts each of fist, palm, pinch and swipe; 10 hold/release cycles; 30 s neutral while armed; 30 s visible while disarmed (Idle meteors off); 5 brief occlusions and 5 ROI exits; 5 two-hand combinations; mode switches; a 3-minute fullscreen session; and the projector checklist. Record the Diagnostics numbers (inference rate, p50/p95, dropped and stale frames, Detection counters) before and after.
+
+### Known limitations and trade-offs
+
+- An open palm remains both the repulsion gesture and a common resting hand. Relax with slightly curled fingers, or move the hand out of the box, for a calm sky.
+- A deliberate 400 ms re-hold re-arms a blocked pose. This trades a little protection against replay for no longer getting stuck; it still never replays a stale position.
+- The ROI maps a 4:3 camera rectangle onto a wide viewport, so horizontal hand motion is magnified more than vertical.
+- Additive effects on a bright Milky Way region look stronger than on black sky. Tune **Effect intensity** on the projector before raising sky brightness.
+- Detector sensitivity (MediaPipe detection/presence thresholds) was left at the model defaults because it could not be measured live.
 
 ### Phase 3 checks
 

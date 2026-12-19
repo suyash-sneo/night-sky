@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { defaultCameraMapping, mapCameraPosition, loadCameraMapping, saveCameraMapping, validateCameraMapping } from '../src/perception/coordinate-mapper.ts'
-import { HAND_LOSS_MS, HandTracker } from '../src/perception/hand-tracker.ts'
+import { HAND_LOSS_MS, HandTracker, TRACK_RETAIN_MS } from '../src/perception/hand-tracker.ts'
 
 function hand(x, y = 0.54, handedness = null) {
   const landmarks = Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
@@ -74,14 +74,24 @@ test('short misses preserve identity, meaningful gaps reset history, and stale o
   invalid.landmarks[8].x = Infinity
   assert.equal(tracker.update(frame(90, [invalid]))[0].observed, false)
   assert.equal(tracker.update(frame(100, [hand(0.52)], 0))[0].observed, false)
-  const long = tracker.update(frame(190, [hand(0.55)]))[0]
+  // One or two missed inferences at ~10–15 fps are a dropout, not a new acquisition.
+  const dropout = tracker.update(frame(70 + 140, [hand(0.53)]))[0]
+  assert.equal(dropout.id, first.id)
+  assert.equal(dropout.reacquired, false)
+  tracker.update(frame(230, []))
+  const long = tracker.update(frame(210 + HAND_LOSS_MS, [hand(0.55)]))[0]
   assert.equal(long.id, first.id)
   assert.equal(long.reacquired, true)
   assert.deepEqual(long.palm.velocity, { x: 0, y: 0 })
   assert.equal(long.recentPalm.length, 1)
-  assert.equal(tracker.update(frame(140, []))[0], long)
-  assert.deepEqual(tracker.update(frame(190 + HAND_LOSS_MS, [])), [])
-  assert.notEqual(tracker.update(frame(410 + 1, [hand(0.55)]))[0].id, first.id)
+  assert.equal(tracker.update(frame(200, []))[0], long)
+  const lastSeen = 210 + HAND_LOSS_MS
+  assert.deepEqual(tracker.update(frame(lastSeen + TRACK_RETAIN_MS, [])), [])
+  assert.notEqual(tracker.update(frame(lastSeen + TRACK_RETAIN_MS + 1, [hand(0.55)]))[0].id, first.id)
+  const counters = tracker.diagnostics
+  assert.equal(counters.invalidDetections, 2) // bad landmark + unusable frame size
+  assert.equal(counters.reacquisitions, 1)
+  assert.ok(counters.staleFrames >= 1 && counters.emptyFrames >= 2)
 })
 
 test('ROI exit clears mapped anchors without pinning, and re-entry has an inner margin', () => {

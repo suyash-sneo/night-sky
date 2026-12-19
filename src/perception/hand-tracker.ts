@@ -2,9 +2,14 @@ import type { Position } from '../input/pointer.ts'
 import { defaultCameraMapping, mapCameraPosition, type CameraMapping } from './coordinate-mapper.ts'
 import type { HandClassification, HandDetection, HandDetectionFrame } from './types.ts'
 
-export const HOLD_GRACE_MS = 130
+// A held effect continues (frozen, zero velocity) through dropouts shorter
+// than HOLD_GRACE_MS. Sustained loss (HAND_LOSS_MS) cancels input and needs a
+// fresh gesture. Identities are kept a little longer so a hand that returns to
+// the same place keeps its label, but it is still treated as reacquired.
+export const HOLD_GRACE_MS = 150
 export const HAND_LOSS_MS = 220
-const REACQUISITION_MS = 110
+export const TRACK_RETAIN_MS = 500
+const REACQUISITION_MS = HAND_LOSS_MS
 const ENTRY_INSET = 0.018
 const MAX_VELOCITY = 6
 const PALM_INDICES = [0, 5, 9, 13, 17] as const
@@ -48,6 +53,17 @@ interface Track {
   snapshot: TrackedHand
   associationVelocity: Position
   handedness: HandClassification | null
+}
+
+export interface TrackerDiagnostics {
+  readonly frames: number
+  readonly emptyFrames: number
+  readonly invalidDetections: number
+  readonly unmatchedDetections: number
+  readonly ambiguousFrames: number
+  readonly reacquisitions: number
+  readonly newTracks: number
+  readonly staleFrames: number
 }
 
 interface Assignment {
@@ -143,6 +159,12 @@ export class HandTracker {
   private nextId = 1
   private aspect = 0
   private mapping: CameraMapping
+  private counters = { frames: 0, emptyFrames: 0, invalidDetections: 0, unmatchedDetections: 0, ambiguousFrames: 0, reacquisitions: 0, newTracks: 0, staleFrames: 0 }
+
+  /** Aggregated counters only; no landmark history is retained. */
+  get diagnostics(): TrackerDiagnostics {
+    return { ...this.counters }
+  }
 
   constructor(mapping: CameraMapping = defaultCameraMapping) {
     this.mapping = mapping
@@ -158,20 +180,29 @@ export class HandTracker {
     this.latest = []
     this.lastFrameMs = -Infinity
     this.aspect = 0
+    for (const key of Object.keys(this.counters) as (keyof typeof this.counters)[]) this.counters[key] = 0
   }
 
   update(frame: HandDetectionFrame): readonly TrackedHand[] {
     const now = frame.capturedAtMs
-    if (!Number.isFinite(now) || now <= this.lastFrameMs) return this.latest
+    if (!Number.isFinite(now) || now <= this.lastFrameMs) {
+      this.counters.staleFrames++
+      return this.latest
+    }
     const aspect = frame.width / frame.height
     const validSize = Number.isFinite(frame.width) && Number.isFinite(frame.height) && frame.width > 0 && frame.height > 0
     if (validSize && this.aspect && Math.abs(aspect - this.aspect) > 0.001) this.reset()
     this.lastFrameMs = now
     if (validSize) this.aspect = aspect
-    this.tracks = this.tracks.filter(({ snapshot }) => now - snapshot.capturedAtMs < HAND_LOSS_MS)
-    const observations = validSize ? frame.hands.flatMap((hand) => observe(hand, this.aspect) ?? []).slice(0, 2) : []
+    this.tracks = this.tracks.filter(({ snapshot }) => now - snapshot.capturedAtMs < TRACK_RETAIN_MS)
+    this.counters.frames++
+    if (!frame.hands.length) this.counters.emptyFrames++
+    const valid = validSize ? frame.hands.flatMap((hand) => observe(hand, this.aspect) ?? []) : []
+    this.counters.invalidDetections += frame.hands.length - valid.length
+    const observations = valid.slice(0, 2)
     observations.sort((first, second) => first.palm.x - second.palm.x)
     const { matches, ambiguous, consumed } = assign(this.tracks, observations, now, this.aspect)
+    if (ambiguous.size) this.counters.ambiguousFrames++
     for (const [index, track] of this.tracks.entries()) {
       const observation = matches[index]
       if (observation === null || ambiguous.has(index)) {
@@ -183,7 +214,13 @@ export class HandTracker {
       }
     }
     for (const [index, observation] of observations.entries()) {
-      if (!consumed.has(index) && this.tracks.length < 2) this.tracks.push(this.newTrack(observation, now))
+      if (consumed.has(index)) continue
+      if (this.tracks.length < 2) {
+        this.tracks.push(this.newTrack(observation, now))
+        this.counters.newTracks++
+      } else {
+        this.counters.unmatchedDetections++
+      }
     }
     this.latest = this.tracks.map(({ snapshot }) => snapshot)
     return this.latest
@@ -202,6 +239,7 @@ export class HandTracker {
     const gap = now - prior.capturedAtMs
     const jumpAfterMiss = !prior.observed && distance(prior.palm.cameraPosition, observation.palm, this.aspect) > Math.max(0.065, prior.scale)
     const reacquired = gap >= REACQUISITION_MS || prior.ambiguous || jumpAfterMiss
+    if (reacquired) this.counters.reacquisitions++
     track.associationVelocity = reacquired ? ZERO : mix(track.associationVelocity,
       speed(prior.palm.cameraPosition, observation.palm, gap / 1000, 3), 1 - Math.exp(-gap / 45))
     track.handedness ??= reliableHandedness(observation.detection.handedness)

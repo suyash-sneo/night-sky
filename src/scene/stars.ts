@@ -13,6 +13,7 @@ const recycleAnchorDepth = 150
 const vertexShader = /* glsl */ `
   attribute vec3 tint;
   attribute vec3 profile;
+  attribute float excite;
   uniform float time;
   uniform float twinkle;
   uniform float starSize;
@@ -30,7 +31,8 @@ const vertexShader = /* glsl */ `
       + 0.15 * sin(time * (3.50 + fract(seed * 29.0) * 1.50) + seed * 179.0);
     float strength = 1.0 - pow(1.0 - twinkle, 2.4);
     float shimmer = 1.0 + strength * (0.65 * scintillation + 0.25 * max(scintillation, 0.0));
-    vBrightness = profile.y * depthFade * shimmer;
+    // Stars displaced by an interactive field glow a little brighter and larger.
+    vBrightness = profile.y * depthFade * shimmer * (1.0 + 1.35 * excite);
     vTint = tint;
     float size = profile.x;
     float sizeBias = starSize - 0.5;
@@ -43,7 +45,7 @@ const vertexShader = /* glsl */ `
     }
     float minSize = mix(2.4, 1.8, smaller);
     float maxSize = 4.5 + 8.0 * max(sizeBias, 0.0);
-    gl_PointSize = clamp(size * (0.90 + 14.0 / max(depth, 15.0)), minSize, maxSize) * pixelRatio;
+    gl_PointSize = clamp(size * (0.90 + 14.0 / max(depth, 15.0)), minSize, maxSize) * (1.0 + 0.45 * excite) * pixelRatio;
   }
 `
 
@@ -66,6 +68,8 @@ export class Stars {
   private readonly anchors = new Float32Array(starCount * 3)
   private readonly tints = new Float32Array(starCount * 3)
   private readonly profiles = new Float32Array(starCount * 3)
+  private readonly excitement = new Float32Array(starCount)
+  private readonly exciteAttribute = new BufferAttribute(this.excitement, 1).setUsage(DynamicDrawUsage)
   private readonly geometry = new BufferGeometry()
   private readonly positions = new BufferAttribute(this.coordinates, 3).setUsage(DynamicDrawUsage)
   private readonly material = new ShaderMaterial({
@@ -88,12 +92,15 @@ export class Stars {
     this.geometry.setAttribute('position', this.positions)
     this.geometry.setAttribute('tint', new BufferAttribute(this.tints, 3))
     this.geometry.setAttribute('profile', new BufferAttribute(this.profiles, 3))
+    this.geometry.setAttribute('excite', this.exciteAttribute)
     this.points.frustumCulled = false
     this.reset()
   }
 
   reset(seed = starSeed) {
     this.motion.reset()
+    this.excitement.fill(0)
+    this.exciteAttribute.needsUpdate = true
     const random = seededRandom(seed)
     for (let i = 0; i < starCount * 3; i += 3) {
       const depth = nearDepth + random() * depthRange
@@ -120,6 +127,7 @@ export class Stars {
       const i = star * 3
       if (star >= count) {
         this.motion.clear(star)
+        this.excitement[star] = 0
         continue
       }
       const initialDepth = this.anchors[i + 2]
@@ -135,9 +143,11 @@ export class Stars {
       this.coordinates[i] = x + this.motion.offsetX(star) * depth
       this.coordinates[i + 1] = y + this.motion.offsetY(star) * depth
       this.coordinates[i + 2] = camera.z - depth
+      this.excitement[star] = this.motion.excite(star)
     }
     this.geometry.setDrawRange(0, count)
     this.positions.needsUpdate = true
+    this.exciteAttribute.needsUpdate = true
     this.material.uniforms.time.value = time
     this.material.uniforms.twinkle.value = twinkle
     this.material.uniforms.brightness.value = brightness

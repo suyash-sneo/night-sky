@@ -17,9 +17,14 @@ export class SwipeRecognizer {
   private slowSince: number | null = null
   private ready = false
   private cooldownUntil = -Infinity
+  /** Latest measurements for diagnostics (mapped viewport units). */
+  speed = 0
+  displacement = 0
+  get isReady() { return this.ready }
 
   clearMotion() {
     this.trajectory = []
+    this.speed = this.displacement = 0
     this.slowSince = null
     this.ready = false
   }
@@ -29,8 +34,11 @@ export class SwipeRecognizer {
     this.cooldownUntil = -Infinity
   }
 
-  update(position: Position | null, now: number): SwipeObservation {
+  // strict: a confidently classified open palm. Loose (motion-blurred) frames
+  // may only continue a trajectory that a settled strict palm made ready.
+  update(position: Position | null, now: number, strict = true): SwipeObservation {
     const cooldown = now < this.cooldownUntil
+    if (position && !strict && !this.ready) position = null
     if (!position) {
       this.clearMotion()
       return { rapid: false, direction: null, cooldown }
@@ -41,10 +49,12 @@ export class SwipeRecognizer {
     const speed = prior && dt > 0 ? distance(prior.position, position) / dt : 0
     this.trajectory = this.trajectory.filter((point) => now - point.timestampMs <= config.swipeMaxMs).slice(-23)
     this.trajectory.push({ position, timestampMs: now })
-    if (speed <= config.swipeSlowSpeed) {
+    this.speed = speed
+    this.displacement = distance(this.trajectory[0].position, position)
+    if (speed <= config.swipeSlowSpeed && strict) {
       this.slowSince ??= now
       if (!cooldown && now - this.slowSince >= config.swipeReadyMs) this.ready = true
-    } else {
+    } else if (speed > config.swipeSlowSpeed) {
       this.slowSince = null
     }
 

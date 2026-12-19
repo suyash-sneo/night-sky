@@ -18,6 +18,7 @@ export interface CameraInputDiagnostics {
   readonly pinchState: PinchState
   readonly consumptionP50Ms: number
   readonly consumptionP95Ms: number
+  readonly staleFrames: number
 }
 
 function anchorFor(hand: TrackedHand, effect: EffectType) {

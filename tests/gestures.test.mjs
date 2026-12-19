@@ -6,7 +6,7 @@ import { GestureInputProvider } from '../src/input/gesture-provider.ts'
 import { InputRouter } from '../src/input/input-router.ts'
 import { PointerState } from '../src/input/pointer.ts'
 import { classifyHold } from '../src/perception/gesture-pose.ts'
-import { HOLD_GRACE_MS } from '../src/perception/hand-tracker.ts'
+import { HAND_LOSS_MS, HOLD_GRACE_MS } from '../src/perception/hand-tracker.ts'
 
 function anchor(position, velocity = { x: 0, y: 0 }) {
   return { position, rawPosition: position, cameraPosition: position, velocity }
@@ -352,4 +352,117 @@ test('dual nebula brushes scale smoothly with separation, clamp, and reset on re
   assert.deepEqual(samples.map(({ brushScale }) => brushScale), [1, 1])
   samples = pair(close, 241, 'pinch', 'pinch', { x: .25, y: .4 }, { x: .65, y: .4 })
   assert.deepEqual(samples.map(({ brushScale }) => brushScale), [1, 1])
+})
+
+// Phase 3.5 regressions -------------------------------------------------------
+
+test('low inference rates and single missed frames keep a hold instead of looping into relax-first', () => {
+  // ~7 fps: every frame gap exceeds the old 130 ms interrupt threshold.
+  const provider = armedProvider()
+  let active = 0
+  for (let time = 1; time < 2000; time += 140) {
+    provider.update([hand(time, 'fist')], time)
+    for (const offset of [1, 70, 139]) {
+      const [sample] = provider.sample(time + offset)
+      if (sample?.effect === 'gravity') active++
+    }
+    assert.notEqual(provider.diagnostics.hands[0].state, 'waiting-release')
+  }
+  assert.ok(active >= 36, `active samples ${active}`)
+  // A brief dropout (one missed frame at 15 fps) resumes without a new dwell.
+  const steady = armedProvider()
+  hold(steady, 'fist', 1)
+  assert.equal(steady.sample(211 + 100)[0].effect, 'gravity')
+  assert.equal(observe(steady, 211 + 140, 'fist')[0].effect, 'gravity')
+  assert.equal(steady.diagnostics.hands[0].reason, 'gravity dwell complete')
+})
+
+test('beyond the grace period nothing is emitted from frozen data; sustained loss cancels', () => {
+  const provider = armedProvider()
+  hold(provider, 'fist', 1)
+  assert.deepEqual(provider.sample(211 + HOLD_GRACE_MS), [])
+  assert.equal(provider.diagnostics.hands[0].detail, 'stale')
+  assert.deepEqual(provider.sample(211 + HAND_LOSS_MS), [])
+  assert.equal(provider.diagnostics.hands.length, 0)
+  // Returning with the same pose must not replay instantly.
+  assert.deepEqual(hold(provider, 'fist', 500, 240, undefined, { reacquired: true }), [])
+})
+
+test('after real loss a relaxed hand re-arms quickly, and a deliberate continuous re-hold also re-arms', () => {
+  const relaxed = armedProvider()
+  hold(relaxed, 'palm', 1)
+  relaxed.update([], 600)
+  relaxed.sample(601)
+  // The tracker flags only the first frame after a real loss as reacquired.
+  observe(relaxed, 670, 'neutral', undefined, { reacquired: true })
+  hold(relaxed, 'neutral', 700, 90)
+  assert.equal(hold(relaxed, 'palm', 820)[0].effect, 'repulsion')
+
+  // An open palm is both the natural "relaxed" hand and the repulsion pose.
+  // Holding it steadily must not trap the hand in waiting-release forever.
+  const steady = armedProvider()
+  hold(steady, 'palm', 1)
+  steady.sample(600)
+  assert.deepEqual(hold(steady, 'palm', 700, config.reentryDwellMs - 60), [])
+  assert.equal(steady.diagnostics.hands[0].state, 'waiting-release')
+  assert.equal(steady.diagnostics.hands[0].detail, 'rearm-wait')
+  const samples = hold(steady, 'palm', 700 + config.reentryDwellMs - 30, config.poseDwellMs + 90)
+  assert.equal(samples[0].effect, 'repulsion')
+  assert.ok(samples[0].intensity < .6, 'a re-entered hold starts a fresh intensity ramp')
+})
+
+test('deliberate direct switches end the previous hold before starting the next, without relaxing first', () => {
+  const provider = armedProvider()
+  assert.equal(hold(provider, 'fist', 1)[0].effect, 'gravity')
+  const effects = []
+  for (let time = 241; time <= 541; time += 30) effects.push(observe(provider, time, 'palm')[0]?.effect ?? null)
+  const firstRepulsion = effects.indexOf('repulsion')
+  assert.ok(firstRepulsion > 0 && firstRepulsion <= 7)
+  assert.ok(effects.slice(0, firstRepulsion).every((effect) => effect === 'gravity' || effect === null))
+  assert.ok(!effects.slice(firstRepulsion).includes('gravity'))
+})
+
+test('swipes survive motion-blurred frames, stationary palms never launch, and events are consumed once', () => {
+  const provider = armedProvider()
+  const origin = { x: .3, y: .5 }
+  hold(provider, 'palm', 1, 210, origin)
+  const samples = []
+  for (let index = 1; index <= 6; index++) {
+    const time = 211 + index * 30
+    const blurred = index % 2 === 0 ? { gestures: [{ name: 'None', score: .6 }] } : {}
+    provider.update([hand(time, 'palm', { x: origin.x + .04 * index, y: origin.y }, blurred)], time)
+    samples.push(...provider.sample(time + 1))
+  }
+  assert.equal(meteors(samples).length, 1)
+  assert.equal(provider.diagnostics.meteorsEmitted, 1)
+  assert.equal(provider.diagnostics.meteorsConsumed, 1)
+
+  const still = armedProvider()
+  const quiet = []
+  for (let time = 1; time < 3000; time += 33) {
+    const jitter = { x: .5 + .003 * Math.sin(time), y: .5 + .003 * Math.cos(time * 1.3) }
+    quiet.push(...observe(still, time, 'palm', jitter))
+  }
+  assert.equal(meteors(quiet).length, 0)
+  assert.ok(quiet.some(({ effect }) => effect === 'repulsion'))
+
+  // A blurred frame cannot start a swipe without a settled, confident palm first.
+  const cold = armedProvider()
+  const unready = []
+  for (let index = 0; index < 8; index++) {
+    unready.push(...observe(cold, 1 + index * 30, 'palm', { x: .2 + .05 * index, y: .5 }, { gestures: [{ name: 'None', score: .6 }] }))
+  }
+  assert.equal(meteors(unready).length, 0)
+})
+
+test('visible hands while disarmed produce exactly zero interaction samples for 30 s', () => {
+  const provider = new GestureInputProvider()
+  let samples = 0
+  const poses = ['fist', 'palm', 'pinch', 'neutral']
+  for (let time = 1; time < 30_000; time += 33) {
+    provider.update([hand(time, poses[Math.floor(time / 900) % 4], { x: .3 + .2 * Math.sin(time / 300), y: .5 })], time)
+    samples += provider.sample(time + 1).length
+  }
+  assert.equal(samples, 0)
+  assert.equal(provider.diagnostics.meteorsEmitted, 0)
 })

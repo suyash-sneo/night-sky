@@ -1,5 +1,6 @@
 import {
-  backgrounds, defaults, effects, sliderKeys, type Background, type EffectType, type Settings, type SliderKey,
+  backgrounds, defaults, effects, effectSliderKeys, sliderKeys, type Background, type EffectSliderKey, type EffectType,
+  type Settings, type SliderKey,
 } from '../config/settings.ts'
 import type { InputMode } from '../input/input-router.ts'
 import type { CameraMapping } from '../perception/coordinate-mapper.ts'
@@ -27,9 +28,17 @@ const icons = {
   swipe: icon('<path d="M7 20c-1-2-3-4-3-7V7a1.1 1.1 0 0 1 2.2 0v5-8a1.1 1.1 0 0 1 2.2 0v8-9a1.1 1.1 0 0 1 2.2 0v9-6a1.1 1.1 0 0 1 2.2 0v10l2-3a1.4 1.4 0 0 1 2.4 1.4l-3 6H7Z"/><path d="M17 6h6m-2-2 2 2-2 2M17 10h4"/>'),
 }
 
-const sliderLabels: Record<SliderKey, string> = {
+type AnySlider = SliderKey | EffectSliderKey
+const sliderLabels: Record<AnySlider, string> = {
   speed: 'Travel speed', density: 'Star density', starSize: 'Star size', brightness: 'Sky brightness', milkyWay: 'Milky Way', twinkle: 'Twinkling',
+  effectIntensity: 'Effect intensity', effectRadius: 'Effect radius', persistence: 'Trail persistence',
 }
+const slider = (key: AnySlider) => `
+  <div class="slider-control">
+    <label for="setting-${key}">${sliderLabels[key]}</label>
+    <output for="setting-${key}"></output>
+    <input id="setting-${key}" type="range" min="0" max="100" step="1">
+  </div>`
 const backgroundLabels: Record<Background, string> = { 'dark-dust': 'Dark dust', original: 'Original' }
 const effectLabels: Record<EffectType, string> = {
   gravity: 'Gravity', repulsion: 'Repulsion', meteor: 'Meteor', nebula: 'Nebula',
@@ -63,8 +72,9 @@ export class Controls {
   private editing = false
   private readonly abort = new AbortController()
   private readonly panel = document.createElement('aside')
-  private readonly sliders = new Map<SliderKey, HTMLInputElement>()
-  private readonly outputs = new Map<SliderKey, HTMLOutputElement>()
+  private readonly sliders = new Map<AnySlider, HTMLInputElement>()
+  private readonly outputs = new Map<AnySlider, HTMLOutputElement>()
+  private readonly idleMeteors: HTMLInputElement
   private readonly radios = new Map<EffectType, HTMLInputElement>()
   private readonly backgroundSelect: HTMLSelectElement
   private readonly pauseButton: HTMLButtonElement
@@ -109,12 +119,16 @@ export class Controls {
             ${backgrounds.map((background) => `<option value="${background}">${backgroundLabels[background]}</option>`).join('')}
           </select>
         </div>
-        ${sliderKeys.map((key) => `
-          <div class="slider-control">
-            <label for="setting-${key}">${sliderLabels[key]}</label>
-            <output for="setting-${key}"></output>
-            <input id="setting-${key}" type="range" min="0" max="100" step="1">
-          </div>`).join('')}
+        ${sliderKeys.map(slider).join('')}
+      </details>
+
+      <details class="panel-section effect-tuning">
+        <summary>Effects</summary>
+        ${effectSliderKeys.map(slider).join('')}
+        <div class="effect-tuning-row">
+          <label class="camera-option"><input type="checkbox" data-setting="idle-meteors"> Idle meteors</label>
+          <button type="button" data-action="reset-effects" title="Restore effect defaults">Defaults</button>
+        </div>
       </details>
 
       <fieldset class="effect-controls">
@@ -166,6 +180,7 @@ export class Controls {
     this.interactionHint = this.effectControls.querySelector('.interaction-hint')!
     this.gestureControls = this.panel.querySelector('[data-gesture-reference]')!
     this.gestureCards = this.gestureControls.querySelectorAll('[data-gesture-effect]')
+    this.idleMeteors = this.panel.querySelector<HTMLInputElement>('[data-setting=idle-meteors]')!
 
     const { signal } = this.abort
     const inputControls = this.panel.querySelector('.input-controls')!
@@ -180,7 +195,7 @@ export class Controls {
       this.settings = { ...this.settings, background }
       this.actions.change(this.settings)
     }, { signal })
-    for (const key of sliderKeys) {
+    for (const key of [...sliderKeys, ...effectSliderKeys]) {
       const input = this.panel.querySelector<HTMLInputElement>(`#setting-${key}`)!
       this.sliders.set(key, input)
       this.outputs.set(key, this.panel.querySelector<HTMLOutputElement>(`output[for="setting-${key}"]`)!)
@@ -190,6 +205,18 @@ export class Controls {
         this.actions.change(this.settings)
       }, { signal })
     }
+    this.idleMeteors.addEventListener('change', () => {
+      this.settings = { ...this.settings, idleMeteors: this.idleMeteors.checked }
+      this.actions.change(this.settings)
+    }, { signal })
+    this.panel.querySelector('[data-action=reset-effects]')!.addEventListener('click', () => {
+      this.settings = {
+        ...this.settings, effectIntensity: defaults.effectIntensity, effectRadius: defaults.effectRadius,
+        persistence: defaults.persistence, idleMeteors: defaults.idleMeteors,
+      }
+      this.refreshSettings()
+      this.actions.change(this.settings)
+    }, { signal })
     for (const effect of effects) {
       const input = this.panel.querySelector<HTMLInputElement>(`[name=effect][value=${effect}]`)!
       this.radios.set(effect, input)
@@ -272,7 +299,7 @@ export class Controls {
     this.displayStatus.hidden = !message
   }
 
-  private refreshSlider(key: SliderKey) {
+  private refreshSlider(key: AnySlider) {
     const percent = Math.round(this.settings[key] * 100)
     const slider = this.sliders.get(key)!
     slider.value = String(percent)
@@ -282,7 +309,8 @@ export class Controls {
 
   private refreshSettings() {
     this.backgroundSelect.value = this.settings.background
-    sliderKeys.forEach((key) => this.refreshSlider(key))
+    ;[...sliderKeys, ...effectSliderKeys].forEach((key) => this.refreshSlider(key))
+    this.idleMeteors.checked = this.settings.idleMeteors
     this.radios.get(this.settings.effect)!.checked = true
   }
 

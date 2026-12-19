@@ -1,25 +1,41 @@
 import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
+import { effectConfig } from '../config/effects.ts'
 import { defaults, type Settings } from '../config/settings.ts'
 import { Panorama } from '../scene/panorama.ts'
 import type { InputProvider, Position } from '../input/pointer.ts'
-import { Phenomena, phenomenaDepth } from '../effects/phenomena.ts'
-import type { StarForce } from '../effects/forces.ts'
+import { Phenomena, phenomenaDepth, type EffectEmitter } from '../effects/phenomena.ts'
+import { Dust } from '../scene/dust.ts'
 import { Stars } from '../scene/stars.ts'
+
+const FOV = 54
+const MAX_EMITTERS = 4
+
+export interface RenderStats {
+  readonly fps: number
+  readonly frameP50Ms: number
+  readonly frameP95Ms: number
+  readonly meteorsLaunched: number
+  readonly idleMeteors: number
+  readonly instances: number
+}
 
 export class Cosmos {
   private readonly scene = new Scene()
-  private readonly camera = new PerspectiveCamera(54, 1, 0.1, 450)
-  private readonly renderer = new WebGLRenderer({ alpha: false, powerPreference: 'high-performance' })
+  private readonly camera = new PerspectiveCamera(FOV, 1, 0.1, 450)
+  private readonly renderer = new WebGLRenderer({ alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })
   private readonly panorama: Panorama
   private readonly stars = new Stars()
+  private readonly dust = new Dust()
   private readonly phenomena = new Phenomena()
   private readonly observer: ResizeObserver
   private frame = 0
   private lastTime: number | undefined
   private elapsed = 0
+  private glide = 0
   private travel = 0
   private contextLost = false
   private paused = false
+  private readonly intervals: number[] = []
   input?: InputProvider
   private settings: Settings = { ...defaults }
 
@@ -30,7 +46,7 @@ export class Cosmos {
   ) {
     this.panorama = new Panorama(onPanoramaUnavailable)
     this.scene.background = new Color(0x030307)
-    this.scene.add(this.panorama.mesh, this.stars.points, this.phenomena.mesh)
+    this.scene.add(this.panorama.mesh, this.dust.points, this.stars.points, this.phenomena.mesh)
     const canvas = this.renderer.domElement
     canvas.setAttribute('aria-hidden', 'true')
     canvas.addEventListener('webglcontextlost', this.onContextLost)
@@ -46,6 +62,21 @@ export class Cosmos {
     return this.renderer.domElement
   }
 
+  /** Bounded, aggregated render timing; no per-frame history leaves this class. */
+  get stats(): RenderStats {
+    const sorted = [...this.intervals].sort((a, b) => a - b)
+    const percentile = (q: number) => sorted[Math.ceil(sorted.length * q) - 1] ?? 0
+    const p50 = percentile(0.5)
+    return {
+      fps: p50 > 0 ? 1000 / p50 : 0,
+      frameP50Ms: p50,
+      frameP95Ms: percentile(0.95),
+      meteorsLaunched: this.phenomena.meteorsLaunched,
+      idleMeteors: this.phenomena.idleMeteorsLaunched,
+      instances: this.phenomena.liveCount(),
+    }
+  }
+
   setSettings(settings: Settings) {
     if (settings.effect !== this.settings.effect) this.phenomena.switchEffect()
     this.stars.setSize(settings.starSize)
@@ -59,6 +90,7 @@ export class Cosmos {
   reset() {
     this.travel = 0
     this.elapsed = 0
+    this.glide = 0
     this.stars.reset()
     this.phenomena.reset()
   }
@@ -70,45 +102,53 @@ export class Cosmos {
     this.renderer.setPixelRatio(scale)
     this.renderer.setSize(width, height, false)
     this.stars.setPixelRatio(scale)
+    this.dust.setViewport(height, scale, FOV)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
   }
 
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick)
+    if (this.lastTime !== undefined) {
+      this.intervals.push(now - this.lastTime)
+      if (this.intervals.length > 180) this.intervals.shift()
+    }
     const delta = this.lastTime === undefined ? 0 : Math.min(0.04, (now - this.lastTime) / 1000)
     this.lastTime = now
     const samples = this.input?.sample(now) ?? []
     if (this.contextLost) return
     if (!this.paused) {
       this.elapsed += delta
+      // Slow time-based glide independent of travel speed, so near stars and
+      // dust show parallax even when travel is slow. Never resets or jumps.
+      this.glide += delta
       this.travel += delta * 15 * this.settings.speed ** 1.75
     }
     this.camera.position.set(
-      Math.sin(this.travel * 0.045) * 6,
-      Math.sin(this.travel * 0.032) * 3,
+      Math.sin(this.travel * 0.045) * 6 + Math.sin(this.glide * 0.031) * 3.2 + Math.sin(this.glide * 0.011 + 1.3) * 2.4,
+      Math.sin(this.travel * 0.032) * 3 + Math.sin(this.glide * 0.023 + 0.6) * 1.6,
       -this.travel % 1024,
     )
     const brightness = this.settings.brightness / defaults.brightness
     this.panorama.update(this.camera.position, this.travel, this.settings.milkyWay, brightness, this.settings.background)
     const dt = this.paused ? 0 : delta
-    const forces: StarForce[] = []
-    const emitters = samples.filter((sample) => sample.active || sample.pressed).slice(0, 2).map((sample) => {
-      const effect = sample.effect ?? this.settings.effect
-      const slope = this.viewportSlope(sample.position)
-      if (dt > 0 && (effect === 'gravity' || effect === 'repulsion')) {
-        forces.push({ effect, ...slope, intensity: sample.intensity })
-      }
-      return { effect, sample, x: slope.slopeX * phenomenaDepth, y: slope.slopeY * phenomenaDepth }
+    const emitters: EffectEmitter[] = samples.filter((sample) => sample.active || sample.pressed).slice(0, MAX_EMITTERS)
+      .map((sample) => {
+        const slope = this.viewportSlope(sample.position)
+        return { effect: sample.effect ?? this.settings.effect, sample, x: slope.slopeX * phenomenaDepth, y: slope.slopeY * phenomenaDepth }
+      })
+    this.phenomena.update(dt, this.camera.position, emitters, {
+      aspect: this.camera.aspect, brightness, fov: FOV, intensity: this.settings.effectIntensity,
+      radius: this.settings.effectRadius, persistence: this.settings.persistence, idleMeteors: this.settings.idleMeteors,
     })
-    const totalIntensity = forces.reduce((sum, force) => sum + force.intensity, 0)
-    if (totalIntensity > 1.6) {
-      for (const force of forces) force.intensity *= 1.6 / totalIntensity
+    const forces = dt > 0 ? this.phenomena.forces() : []
+    // Two hands may both drive fields; bound their summed strength.
+    const total = forces.reduce((sum, force) => sum + force.intensity, 0)
+    if (total > effectConfig.stars.totalIntensity) {
+      for (const force of forces) force.intensity *= effectConfig.stars.totalIntensity / total
     }
+    this.dust.update(this.travel, this.camera.position, this.elapsed, brightness, 0.4 + 0.6 * this.settings.milkyWay)
     this.stars.update(this.travel, this.camera.position, this.elapsed, this.settings.density, this.settings.twinkle, brightness, dt, forces[0], forces[1])
-    const [primary, secondary] = emitters
-    this.phenomena.update(dt, this.camera.position, brightness, primary?.effect ?? this.settings.effect,
-      primary?.sample, primary?.x, primary?.y, this.camera.aspect, secondary)
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -142,6 +182,7 @@ export class Cosmos {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.panorama.dispose()
     this.stars.dispose()
+    this.dust.dispose()
     this.phenomena.dispose()
     this.renderer.dispose()
     this.canvas.remove()

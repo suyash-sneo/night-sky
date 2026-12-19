@@ -30,9 +30,6 @@ let editing = false
 let selectedEffect = initial.effect
 let contextStatus = ''
 let panoramaStatus = ''
-let renderFps = 0
-let frames = 0
-let lastReading: number | undefined
 function cancelInteraction() {
   router?.cancel(performance.now())
 }
@@ -128,6 +125,7 @@ const camera = new CameraSource({
   },
 })
 const cameraStats = () => camera.stats
+const renderStats = () => cosmos!.stats
 controls.camera.mountVideo(camera.video)
 
 const lifecycle = new AbortController()
@@ -167,18 +165,11 @@ try {
   router = new InputRouter(new MouseInput(cosmos.canvas), manual, gestures)
   cosmos.input = {
     sample(now) {
-      lastReading ??= now
-      frames++
-      if (now - lastReading >= 500) {
-        renderFps = frames * 1000 / (now - lastReading)
-        frames = 0
-        lastReading = now
-      }
       const samples = router?.sample(now) ?? []
       controls.camera.refreshTrackingState(now)
       const diagnostics = selectedCameraInput().diagnostics
       controls.refreshArm(cameraReady(), diagnostics, paused, editing)
-      controls.camera.refreshDiagnostics(now, contextStatus ? 0 : renderFps, cameraStats, diagnostics, selectedEffect)
+      if (cosmos) controls.camera.refreshDiagnostics(now, renderStats, cameraStats, diagnostics, selectedEffect, tracker.diagnostics)
       return paused || contextStatus || (editing && router?.mode !== 'mouse') ? [] : samples
     },
     dispose() { router?.dispose() },

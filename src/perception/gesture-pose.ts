@@ -21,11 +21,36 @@ function extendedFinger(points: readonly HandLandmark[], mcpIndex: number) {
     Math.hypot(tip.x - wrist.x, tip.y - wrist.y) > Math.hypot(pip.x - wrist.x, pip.y - wrist.y) * 1.09
 }
 
+export function extendedFingers(hand: TrackedHand) {
+  return [5, 9, 13, 17].filter((index) => extendedFinger(hand.landmarks, index)).length
+}
+
+/** Highest-scoring raw model label, for diagnostics. */
+export function topGesture(hand: TrackedHand) {
+  let best: { name: string, score: number } | null = null
+  for (const gesture of hand.gestures) {
+    if (Number.isFinite(gesture.score) && (!best || gesture.score > best.score)) best = gesture
+  }
+  return best
+}
+
+/**
+ * A weaker open-hand test used only to continue a swipe that started from a
+ * settled, confidently open palm. It never starts a hold or a swipe by itself.
+ */
+export function looseOpenHand(hand: TrackedHand) {
+  const ratio = hand.pinchRatio
+  if (ratio === null || !Number.isFinite(ratio) || ratio < config.pinchReleaseRatio) return false
+  if (score(hand, 'Closed_Fist') >= config.fistPinchConfidence * 0.8) return false
+  return score(hand, 'Open_Palm') >= config.swipeLooseOpenScore || extendedFingers(hand) >= config.swipeLooseFingers ||
+    (topGesture(hand)?.name ?? 'None') === 'None'
+}
+
 function openPalm(hand: TrackedHand, held: boolean) {
   const confidence = score(hand, 'Open_Palm')
   if (confidence >= (held ? config.poseReleaseConfidence : config.poseConfidence)) return true
   return confidence >= (held ? config.openPalmGeometryRelease : config.openPalmGeometryConfidence) &&
-    [5, 9, 13, 17].filter((index) => extendedFinger(hand.landmarks, index)).length >= 3
+    extendedFingers(hand) >= 3
 }
 
 export function classifyHold(hand: TrackedHand, held: HoldEffect | null = null): HoldEffect | null {

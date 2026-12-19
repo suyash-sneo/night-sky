@@ -207,7 +207,8 @@ test('press is latched across a release between render frames but is discarded o
   provider.cancel(start + 22)
   start = begin(provider, start + 40)
   for (const time of [start + 33, start + 66, start + 99, start + 132]) pose(provider, time, .6)
-  assert.deepEqual(provider.sample(start + 133), [])
+  // An unconsumed press expires once it is older than the dropout grace.
+  assert.deepEqual(provider.sample(start + HOLD_GRACE_MS), [])
 })
 
 test('cancel, disarm and reacquisition discard presses and stale captured frames', () => {

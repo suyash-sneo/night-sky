@@ -13,6 +13,9 @@ export interface GestureInputDiagnostics {
   readonly hands: readonly HandGestureDiagnostics[]
   readonly consumptionP50Ms: number
   readonly consumptionP95Ms: number
+  readonly staleFrames: number
+  readonly meteorsEmitted: number
+  readonly meteorsConsumed: number
 }
 
 interface BrushPair {
@@ -27,11 +30,13 @@ export class GestureInputProvider implements InputProvider {
   private readonly frames = new CameraFrameTiming()
   private readonly recognizers = [new HandGestureRecognizer(), new HandGestureRecognizer()]
   private brush: BrushPair | null = null
+  private consumed = 0
 
   get diagnostics(): GestureInputDiagnostics {
     const hands = this.recognizers.flatMap((recognizer) => recognizer.diagnostics ?? [])
     return { armed: this.armed, primaryHandId: hands[0]?.id ?? null, active: this.recognizers.some((recognizer) => recognizer.hasHold),
-      hands, ...this.frames.diagnostics }
+      hands, ...this.frames.diagnostics, meteorsConsumed: this.consumed,
+      meteorsEmitted: this.recognizers.reduce((sum, recognizer) => sum + recognizer.meteorsEmitted, 0) }
   }
 
   setArmed(armed: boolean, nowMs: number) {
@@ -80,6 +85,7 @@ export class GestureInputProvider implements InputProvider {
     const fresh = this.frames.consume(nowMs)
     if (!this.armed) return []
     const samples = this.recognizers.flatMap((recognizer) => recognizer.sample(nowMs, fresh))
+    for (const sample of samples) if (sample.effect === 'meteor' && sample.pressed) this.consumed++
     if (samples.length !== 2 || !this.recognizers.every((recognizer) => recognizer.observedNebula) ||
       !samples.every((sample) => sample.effect === 'nebula' && sample.active)) {
       this.brush = null

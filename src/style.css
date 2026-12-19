@@ -39,7 +39,7 @@ canvas { touch-action: none; }
 .control-panel button:hover, .effect-face:hover { background: #252740; }
 .control-panel :focus-visible, .effect-option input:focus-visible + span { outline: 2px solid #bcaaff; outline-offset: 2px; }
 .panel-section, .effect-controls, .input-controls, .gesture-controls { margin: 13px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid #303249; }
-.effect-controls legend, .input-controls legend, .gesture-controls legend, .environment-controls > summary {
+.effect-controls legend, .input-controls legend, .gesture-controls legend, .environment-controls > summary, .effect-tuning > summary {
   color: #b2b2ce;
   font-size: 11px;
   font-weight: 650;
@@ -47,8 +47,11 @@ canvas { touch-action: none; }
 }
 .effect-controls legend, .input-controls legend, .gesture-controls legend { padding: 0 7px 0 0; }
 .input-controls { padding-top: 5px; }
-.environment-controls > summary { cursor: pointer; }
-.environment-controls[open] > summary { margin-bottom: 8px; }
+.environment-controls > summary, .effect-tuning > summary { cursor: pointer; }
+.environment-controls[open] > summary, .effect-tuning[open] > summary { margin-bottom: 8px; }
+.effect-tuning-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.effect-tuning-row .camera-option { margin: 2px 0; }
+.control-panel .effect-tuning-row button { padding: 3px 8px; font-size: 11px; }
 .background-control { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .background-control select {
   padding: 4px 6px;
@@ -189,3 +192,5 @@ canvas { touch-action: none; }
   border-radius: 50%;
   background: #cab8ff;
 }
+.camera-hand-detail { font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.camera-thresholds { color: #8f90aa; font-size: 10px; }

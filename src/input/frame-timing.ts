@@ -8,11 +8,16 @@ export class CameraFrameTiming {
   private canceledAtMs = -Infinity
   private lastConsumedMs = -Infinity
   private lastSampleMs = -Infinity
+  private stale = 0
   private readonly timings: { time: number, latency: number }[] = []
 
   accept(capturedAtMs: number) {
     if (!Number.isFinite(capturedAtMs) || capturedAtMs <= this.canceledAtMs || capturedAtMs <= this.lastFrameMs ||
-      this.lastSampleMs - capturedAtMs >= HOLD_GRACE_MS) return false
+      this.lastSampleMs - capturedAtMs >= HOLD_GRACE_MS) {
+      // Frames older than the grace period (or from before a cancel) never drive input.
+      this.stale++
+      return false
+    }
     this.lastFrameMs = capturedAtMs
     return true
   }
@@ -38,6 +43,6 @@ export class CameraFrameTiming {
     const timings = this.timings.filter(({ time }) => this.lastSampleMs - time <= TIMING_WINDOW_MS)
       .map(({ latency }) => latency).sort((a, b) => a - b)
     const percentile = (quantile: number) => timings[Math.ceil(timings.length * quantile) - 1] ?? 0
-    return { consumptionP50Ms: percentile(0.5), consumptionP95Ms: percentile(0.95) }
+    return { consumptionP50Ms: percentile(0.5), consumptionP95Ms: percentile(0.95), staleFrames: this.stale }
   }
 }

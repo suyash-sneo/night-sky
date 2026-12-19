@@ -3,9 +3,12 @@ import type { CameraInputDiagnostics } from '../input/camera-provider.ts'
 import type { GestureInputDiagnostics } from '../input/gesture-provider.ts'
 import type { InputMode } from '../input/input-router.ts'
 import type { EffectType } from '../config/settings.ts'
+import { gestureConfig } from '../config/gestures.ts'
+import { manualPinch } from '../input/camera-provider.ts'
+import type { RenderStats } from '../engine/cosmos.ts'
 import { defaultCameraMapping, MIN_ROI_SIZE, validateCameraMapping, type CameraMapping, type CameraRegion } from '../perception/coordinate-mapper.ts'
 import type { HandGestureDiagnostics } from '../perception/gesture-recognizer.ts'
-import { HAND_LOSS_MS, HOLD_GRACE_MS, type TrackedHand } from '../perception/hand-tracker.ts'
+import { HAND_LOSS_MS, HOLD_GRACE_MS, type TrackedHand, type TrackerDiagnostics } from '../perception/hand-tracker.ts'
 import type { CameraStats, CameraStatus, HandDetectionFrame } from '../perception/types.ts'
 import { TrackingPreview, trackingHandColor } from './tracking-preview.ts'
 
@@ -19,13 +22,16 @@ const poseLabel = (name: string) => name.replaceAll('_', ' ').toLowerCase()
 
 export type CameraInteractionDiagnostics = CameraInputDiagnostics | GestureInputDiagnostics
 
+const diagnosticLabels = ['Capture', 'Inference rate', 'Inference p50/p95', 'Processing p50/p95', 'Input p50/p95', 'Render',
+  'Frames', 'Detection', 'Meteor events', 'Hands', 'Active gesture']
+
 interface HandReading {
   id: string
   pose: string
 }
 
 const gestureStateLabels: Record<HandGestureDiagnostics['state'], string> = {
-  'waiting-release': 'Relax hand', neutral: 'Ready', candidate: 'Hold gesture',
+  'waiting-release': 'Relax or hold', neutral: 'Ready', candidate: 'Hold gesture',
   active: 'Active', swiping: 'Swiping', cooldown: 'Cooldown', missing: 'Hand lost',
 }
 
@@ -66,6 +72,8 @@ export class CameraControls {
   private lastFrameAt = -Infinity
   private previewExpired = false
   private lastReading = -Infinity
+  private latestTracks: readonly TrackedHand[] = []
+  private readonly thresholds: HTMLElement
 
   constructor(toggleCamera: () => void, toggleArm: () => void, initialMapping: CameraMapping, private readonly changeMapping: (mapping: CameraMapping) => void, signal: AbortSignal) {
     this.element.className = 'panel-section camera-controls'
@@ -101,9 +109,10 @@ export class CameraControls {
         <details data-camera-diagnostics>
           <summary>Diagnostics</summary>
           <dl class="camera-metrics">
-            ${['Capture', 'Inference rate', 'Inference p50/p95', 'Processing p50/p95', 'Input p50/p95', 'Render FPS', 'Dropped frames', 'Hands', 'Active gesture'].map((label) => `<dt>${label}</dt><dd>—</dd>`).join('')}
+            ${diagnosticLabels.map((label) => `<dt>${label}</dt><dd>—</dd>`).join('')}
           </dl>
-          <p class="camera-reading" data-camera-tracks hidden></p>
+          <p class="camera-reading camera-hand-detail" data-camera-tracks hidden></p>
+          <p class="camera-reading camera-thresholds" data-camera-thresholds></p>
         </details>
       </div>`
     this.cameraButton = this.element.querySelector('[data-action=camera]')!
@@ -128,6 +137,7 @@ export class CameraControls {
     this.mappedPosition = this.element.querySelector('[data-camera-position]')!
     this.gestureHands = this.element.querySelector('[data-camera-gesture-hands]')!
     this.trackLabels = this.element.querySelector('[data-camera-tracks]')!
+    this.thresholds = this.element.querySelector('[data-camera-thresholds]')!
     this.cameraButton.addEventListener('click', toggleCamera, { signal })
     this.armButton.addEventListener('click', () => {
       this.armButton.focus()
@@ -220,6 +230,7 @@ export class CameraControls {
 
   draw(frame: HandDetectionFrame, tracks: readonly TrackedHand[], primaryHandId: string | null) {
     this.lastFrameAt = frame.capturedAtMs
+    this.latestTracks = tracks
     this.previewExpired = false
     const observed = tracks.filter((hand) => hand.observed)
     this.hands = observed.length
@@ -239,16 +250,6 @@ export class CameraControls {
           : 'unclassified pose'
         return { id: hand.id, pose: label }
       })
-    }
-    this.trackLabels.hidden = !tracks.length
-    if (this.diagnostics.open && tracks.length) {
-      this.trackLabels.textContent = tracks.map((hand) => {
-        const pose = hand.gestures[0]
-        const label = hand.handedness?.name
-        const state = hand.ambiguous ? 'ambiguous' : !hand.observed ? 'missing' : pose ? `${pose.name.replaceAll('_', ' ')} ${percent(pose.score)}%` : 'tracking'
-        const ratio = hand.observed && hand.pinchRatio !== null ? ` · pinch ${hand.pinchRatio.toFixed(2)}` : ''
-        return `${hand.id === primaryHandId ? 'Primary ' : ''}${hand.id}${label ? ` · ${label}` : ''} · ${state}${ratio}`
-      }).join('\n')
     }
   }
 
@@ -332,7 +333,7 @@ export class CameraControls {
       swiping: 'Swipe in progress…',
       cooldown: 'Meteor launched. Slow down before another.',
       candidate: 'Hold the gesture briefly…',
-      'waiting-release': 'Relax your hand first, then make a gesture.',
+      'waiting-release': 'Relax your hand, or keep holding steadily to re-arm.',
       neutral: 'Ready. Hold a gesture or swipe.',
       missing: diagnostics.hands.some((hand) => hand.state === 'missing') ? 'Hand lost. Return with a relaxed hand.' : 'Show a relaxed hand inside the region.',
       active: 'Gesture active.',
@@ -365,13 +366,16 @@ export class CameraControls {
     if (automatic) this.refreshGestureHands(diagnostics)
   }
 
-  refreshDiagnostics(now: number, renderFps: number, readStats: () => CameraStats, diagnostics: CameraInteractionDiagnostics, effect: EffectType) {
+  refreshDiagnostics(now: number, readRender: () => RenderStats, readStats: () => CameraStats, diagnostics: CameraInteractionDiagnostics,
+    effect: EffectType, tracker: TrackerDiagnostics) {
     if (!this.visible || this.inspection.hidden || this.status.suspended || !this.diagnostics.open || now - this.lastReading < 250) return
     this.lastReading = now
     const stats = readStats()
+    const render = readRender()
     const fps = (value: number) => value > 0 ? value.toFixed(1) : '—'
     const timings = (median: number, tail: number) => tail > 0 ? `${median.toFixed(1)} / ${tail.toFixed(1)} ms` : '—'
-    const active = 'hands' in diagnostics
+    const automatic = 'hands' in diagnostics
+    const active = automatic
       ? diagnostics.hands.filter((hand) => hand.state === 'active' || hand.state === 'cooldown').map(gestureState).join(', ') || 'None'
       : diagnostics.active ? `Pinch · ${effect}` : 'None'
     const readings = [
@@ -379,10 +383,48 @@ export class CameraControls {
       `${fps(stats.inferenceFps)} fps${this.status.delegate ? ` · ${this.status.delegate}` : ''}`,
       timings(stats.inferenceP50Ms, stats.inferenceP95Ms), timings(stats.processingP50Ms, stats.processingP95Ms),
       timings(diagnostics.consumptionP50Ms, diagnostics.consumptionP95Ms),
-      fps(renderFps), String(stats.droppedFrames), String(this.hands),
+      `${fps(render.fps)} · ${timings(render.frameP50Ms, render.frameP95Ms)}`,
+      `${stats.droppedFrames} dropped · ${tracker.staleFrames + diagnostics.staleFrames} stale`,
+      `${tracker.emptyFrames} none · ${tracker.invalidDetections} invalid · ${tracker.unmatchedDetections} unmatched · ` +
+        `${tracker.ambiguousFrames} ambiguous · ${tracker.reacquisitions} reacquired`,
+      automatic ? `${diagnostics.meteorsEmitted} emitted · ${diagnostics.meteorsConsumed} consumed · ${render.meteorsLaunched} drawn`
+        : `${render.meteorsLaunched} drawn`,
+      String(this.hands),
       active,
     ]
     this.diagnosticValues.forEach((output, index) => { output.textContent = readings[index] })
+    this.trackLabels.textContent = this.handDetail(now, diagnostics)
+    this.trackLabels.hidden = !this.trackLabels.textContent
+    this.thresholds.textContent = automatic
+      ? `Pose enter ${gestureConfig.poseConfidence} / hold ${gestureConfig.poseReleaseConfidence} · dwell ${gestureConfig.poseDwellMs} ms, ` +
+        `release ${gestureConfig.releaseDwellMs} ms, re-entry ${gestureConfig.reentryDwellMs} ms · pinch ≤${gestureConfig.pinchEnterRatio} / ` +
+        `≥${gestureConfig.pinchReleaseRatio} · swipe ≥${gestureConfig.swipeDistance} @ ≥${gestureConfig.swipeSpeed}/s, cooldown ` +
+        `${gestureConfig.swipeCooldownMs} ms · grace ${HOLD_GRACE_MS} ms, loss ${HAND_LOSS_MS} ms`
+      : `Pinch ≤${manualPinch.enterRatio} / ≥${manualPinch.releaseRatio} · dwell ${manualPinch.dwellMs} ms · grace ${HOLD_GRACE_MS} ms, loss ${HAND_LOSS_MS} ms`
+  }
+
+  // One compact line per hand; nothing here is stored beyond the latest frame.
+  private handDetail(now: number, diagnostics: CameraInteractionDiagnostics) {
+    if (!diagnostics.armed) return this.latestTracks.length ? 'Effects disarmed: hands are previewed only.' : ''
+    if (!this.latestTracks.length) return now - this.lastFrameAt < HAND_LOSS_MS ? 'No detection in the latest frames.' : ''
+    const gestures = 'hands' in diagnostics ? diagnostics.hands : []
+    return this.latestTracks.map((hand) => {
+      const recognized = gestures.find(({ id }) => id === hand.id)
+      const age = Math.max(0, now - hand.capturedAtMs)
+      const roi = hand.palm.position || hand.pinch.position ? 'in ROI' : 'out of ROI'
+      const pose = [...hand.gestures].sort((a, b) => b.score - a.score)[0]
+      const raw = pose ? `${pose.name} ${pose.score.toFixed(2)}` : 'no label'
+      const ratio = hand.pinchRatio !== null && Number.isFinite(hand.pinchRatio) ? ` · pinch ${hand.pinchRatio.toFixed(2)}` : ''
+      const track = hand.ambiguous ? 'ambiguous track' : !hand.observed ? (age >= HOLD_GRACE_MS ? 'lost' : 'stale') : `obs ${age.toFixed(0)} ms`
+      const base = `${handLabel(hand.id)}${hand.handedness ? ` ${hand.handedness.name}` : ''} · ${track} · ${hand.valid ? roi : `invalid, ${roi}`} · ${raw}${ratio}`
+      if (!recognized) {
+        if ('pinchState' in diagnostics) return `${base} · ${hand.id === diagnostics.primaryHandId ? diagnostics.pinchState : 'secondary'}`
+        return `${base} · unassigned`
+      }
+      const stable = recognized.pose ? ` → ${recognized.pose}` : ''
+      const swipe = recognized.swipeSpeed > 0 ? ` · swipe ${recognized.swipeDisplacement.toFixed(2)} @ ${recognized.swipeSpeed.toFixed(2)}/s` : ''
+      return `${base}${stable} · ${recognized.detail} (${recognized.reason})${swipe}`
+    }).join('\n')
   }
 
   private refreshVisibility() {
