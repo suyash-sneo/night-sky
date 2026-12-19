@@ -1,6 +1,9 @@
 import {
   backgrounds, defaults, effects, sliderKeys, type Background, type EffectType, type Settings, type SliderKey,
 } from '../config/settings.ts'
+import type { InputMode } from '../input/input-router.ts'
+import type { CameraMapping } from '../perception/coordinate-mapper.ts'
+import { CameraControls } from './camera-controls.ts'
 
 const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
@@ -27,18 +30,27 @@ const backgroundLabels: Record<Background, string> = { 'dark-dust': 'Dark dust',
 const effectLabels: Record<EffectType, string> = {
   gravity: 'Gravity', repulsion: 'Repulsion', meteor: 'Meteor', nebula: 'Nebula',
 }
+const inputLabels: Record<InputMode, string> = { mouse: 'Mouse', 'camera-manual': 'Camera Manual' }
 
 interface ControlActions {
   change(settings: Settings): void
   pause(paused: boolean): void
   reset(): void
   cancelInteraction(): void
+  setEditing(editing: boolean): void
+  selectInput(mode: InputMode): void
+  toggleCamera(): void
+  toggleArm(): void
+  changeMapping(mapping: CameraMapping): void
 }
 
 export class Controls {
   private settings: Settings
   private paused = false
   private hidden = false
+  private pointerFocus = false
+  private readonly controlPointers = new Set<number>()
+  private editing = false
   private readonly abort = new AbortController()
   private readonly panel = document.createElement('aside')
   private readonly sliders = new Map<SliderKey, HTMLInputElement>()
@@ -49,8 +61,12 @@ export class Controls {
   private readonly fullscreenButton: HTMLButtonElement
   private readonly skyStatus: HTMLElement
   private readonly displayStatus: HTMLElement
+  private readonly environment: HTMLDetailsElement
+  private readonly interactionHint: HTMLElement
+  readonly camera: CameraControls
+  inputMode: InputMode = 'mouse'
 
-  constructor(private readonly host: HTMLElement, initial: Settings, private readonly actions: ControlActions) {
+  constructor(private readonly host: HTMLElement, initial: Settings, mapping: CameraMapping, private readonly actions: ControlActions) {
     this.settings = { ...initial }
     this.panel.className = 'control-panel'
     this.panel.setAttribute('aria-labelledby', 'cosmos-title')
@@ -61,8 +77,19 @@ export class Controls {
         <button type="button" class="hide-button" aria-label="Hide controls (H)" title="Hide controls (H)">${icons.eye}</button>
       </header>
 
-      <div class="panel-section">
-        <h2>Environment</h2>
+      <fieldset class="input-controls">
+        <legend>Input source</legend>
+        <div class="source-grid">
+          ${Object.entries(inputLabels).map(([mode, label]) => `
+            <label class="effect-option">
+              <input type="radio" name="input-source" value="${mode}" ${mode === 'mouse' ? 'checked' : ''}>
+              <span class="effect-face">${label}</span>
+            </label>`).join('')}
+        </div>
+      </fieldset>
+
+      <details class="panel-section environment-controls" open>
+        <summary>Environment</summary>
         <div class="background-control">
           <label for="setting-background">Background</label>
           <select id="setting-background">
@@ -75,7 +102,7 @@ export class Controls {
             <output for="setting-${key}"></output>
             <input id="setting-${key}" type="range" min="0" max="100" step="1">
           </div>`).join('')}
-      </div>
+      </details>
 
       <fieldset class="effect-controls">
         <legend>Interaction</legend>
@@ -109,8 +136,16 @@ export class Controls {
     this.fullscreenButton = this.panel.querySelector<HTMLButtonElement>('[data-action=fullscreen]')!
     this.skyStatus = this.panel.querySelector<HTMLElement>('[data-status=sky]')!
     this.displayStatus = this.panel.querySelector<HTMLElement>('[data-status=display]')!
+    this.environment = this.panel.querySelector('.environment-controls')!
+    this.interactionHint = this.panel.querySelector('.interaction-hint')!
 
     const { signal } = this.abort
+    const inputControls = this.panel.querySelector('.input-controls')!
+    this.camera = new CameraControls(this.actions.toggleCamera, this.actions.toggleArm, mapping, this.actions.changeMapping, signal)
+    inputControls.after(this.camera.element)
+    for (const input of inputControls.querySelectorAll<HTMLInputElement>('[name=input-source]')) {
+      input.addEventListener('change', () => this.selectInput(input.value as InputMode), { signal })
+    }
     this.backgroundSelect.addEventListener('change', () => {
       const background = backgrounds.find((option) => option === this.backgroundSelect.value)
       if (!background) return
@@ -137,6 +172,30 @@ export class Controls {
     this.pauseButton.addEventListener('click', this.togglePaused, { signal })
     this.fullscreenButton.addEventListener('click', this.toggleFullscreen, { signal })
     this.host.addEventListener('wheel', this.onWheel, { signal, passive: false })
+    document.addEventListener('pointerdown', (event) => {
+      this.pointerFocus = event.target instanceof Node && this.panel.contains(event.target)
+      if (this.pointerFocus) this.controlPointers.add(event.pointerId)
+      this.syncEditing()
+    }, { signal, capture: true })
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      document.addEventListener(type, (event) => {
+        this.controlPointers.delete(event.pointerId)
+        this.syncEditing()
+      }, { signal, capture: true })
+    }
+    document.addEventListener('focusin', this.syncEditing, { signal })
+    document.addEventListener('focusout', () => queueMicrotask(this.syncEditing), { signal })
+    window.addEventListener('blur', () => {
+      this.controlPointers.clear()
+      this.syncEditing()
+    }, { signal })
+    this.panel.addEventListener('keydown', (event) => {
+      if (!this.pointerFocus || !event.target || !(event.target instanceof Element)) return
+      if (event.target.matches('input[type=range]') && /^(Arrow|Page|Home|End)/.test(event.key)) {
+        this.pointerFocus = false
+        this.syncEditing()
+      }
+    }, { signal })
     document.addEventListener('keydown', this.onKey, { signal })
     document.addEventListener('fullscreenchange', () => {
       this.actions.cancelInteraction()
@@ -147,6 +206,19 @@ export class Controls {
     this.refreshPause()
     this.refreshFullscreen()
     this.host.append(this.panel)
+  }
+
+  selectInput(mode: InputMode) {
+    if (this.inputMode === mode) return
+    this.inputMode = mode
+    const input = this.panel.querySelector<HTMLInputElement>(`[name=input-source][value=${mode}]`)!
+    input.checked = true
+    const useCamera = mode !== 'mouse'
+    this.panel.classList.toggle('camera-input', useCamera)
+    this.environment.open = !useCamera
+    this.interactionHint.textContent = useCamera ? 'Choose an effect with 1–4.' : 'Click or drag in the sky'
+    this.camera.setSelected(useCamera)
+    this.actions.selectInput(mode)
   }
 
   showSkyStatus(message: string) {
@@ -187,7 +259,22 @@ export class Controls {
       (document.activeElement as HTMLElement).blur()
     }
     this.panel.hidden = this.hidden
+    if (this.hidden) this.controlPointers.clear()
+    this.syncEditing()
+    this.camera.setVisible(!this.hidden)
     this.host.classList.toggle('projection-mode', this.hidden)
+  }
+
+  private syncEditing = () => {
+    const focused = document.activeElement
+    const editingField = this.panel.contains(focused) && (
+      focused?.matches('select, input[type=number], textarea, [contenteditable]') ||
+      (!this.pointerFocus && focused?.matches('input[type=range]'))
+    )
+    const editing = !this.hidden && Boolean(this.controlPointers.size || editingField)
+    if (editing === this.editing) return
+    this.editing = editing
+    this.actions.setEditing(editing)
   }
 
   private refreshPause() {
@@ -232,12 +319,13 @@ export class Controls {
     this.actions.change(this.settings)
     this.actions.pause(false)
     this.actions.reset()
+    this.camera.resetMapping()
     this.refreshSettings()
     this.refreshPause()
   }
 
   private onWheel = (event: WheelEvent) => {
-    if (!(event.target instanceof HTMLCanvasElement) || !event.deltaY || event.ctrlKey) return
+    if (!(event.target instanceof HTMLCanvasElement) || event.target.parentElement !== this.host || !event.deltaY || event.ctrlKey) return
     event.preventDefault()
     const speed = Math.round(this.settings.speed * 100) - Math.sign(event.deltaY) * 2
     this.settings = { ...this.settings, speed: Math.min(1, Math.max(0, speed / 100)) }
@@ -246,17 +334,26 @@ export class Controls {
   }
 
   private onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') {
+      this.pointerFocus = false
+      this.syncEditing()
+    }
     if (event.key === 'Escape') {
       this.actions.cancelInteraction()
       return
     }
     if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.target instanceof Element && event.target.closest('input, button, a, select, textarea, [contenteditable]')) return
+    if (event.target instanceof Element) {
+      if (event.target.closest('select, textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range])')) return
+      if (!this.pointerFocus && event.target.closest('input, button, a, summary') && event.key.toLowerCase() !== 'g') return
+    }
     const key = event.key.toLowerCase()
     if (key === ' ') this.togglePaused()
     else if (key === 'h') this.toggleVisibility()
     else if (key === 'f') void this.toggleFullscreen()
     else if (key === 'r') this.reset()
+    else if (key === 'c') this.actions.toggleCamera()
+    else if (key === 'g' && this.inputMode !== 'mouse') this.actions.toggleArm()
     else if (/^[1-4]$/.test(key)) this.setEffect(effects[Number(key) - 1])
     else return
     event.preventDefault()

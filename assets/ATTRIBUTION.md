@@ -26,3 +26,15 @@ magick public/assets/milky-way.jpg \
 ```
 
 Bundled Dark dust file SHA-256 is `2184ac519b0d742486ea0b6fbcd982c53dd1b005b206411b76f371cb6e41a62c`.
+
+## MediaPipe hand tracking
+
+Google MediaPipe provides the Gesture Recognizer model (float16, version 1) and Tasks Vision SDK. The bundle contains a hand detector, a hand landmark model, and gesture classifiers. The model is distributed under Apache 2.0, and its original bytes are bundled in `public/assets/mediapipe/gesture_recognizer.task`. [Google's pinned download](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task), [Gesture Recognizer documentation](https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer?tab=Web), [model license and matching checksum](https://huggingface.co/litert-community/MediaPipe-GestureRecognizer).
+
+`@mediapipe/tasks-vision` 1.4.0 is pinned in `package.json` and locked with its npm registry integrity hash. Vite serves the SDK's unmodified module loader and WASM from the installed package in development and includes them with the SDK's Apache 2.0 `LICENSE` and `NOTICE` in production builds. The worker's fetch policy allows GET requests for the local model and WASM only, with redirects disabled. The SDK's performance and utilization logging transport is blocked by that policy. [SDK source and license](https://github.com/google-ai-edge/mediapipe), [versioned npm package](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.4.0).
+
+| File | SHA-256 |
+| --- | --- |
+| `gesture_recognizer.task` | `97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482` |
+| `vision_wasm_module_internal.js` | `046d9379701c7dfe637daa64abfa9a7202b5600ce1ea59a8fed86a57bb7a35e7` |
+| `vision_wasm_module_internal.wasm` | `14066d89e6339d0a5957754adb33f95e2e8b68a1276183d77dc7125e360cf48f` |

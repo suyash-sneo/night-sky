@@ -1,6 +1,6 @@
 # Interactive Cosmos
 
-Interactive Cosmos is a fullscreen night sky for a browser and an existing HDMI projector. It combines real Milky Way photography with simulated stars and mouse-driven effects. The photo is the same for every viewer, and the generated stars have simulated positions.
+Interactive Cosmos is a fullscreen night sky for a browser and an existing HDMI projector. It combines real Milky Way photography with simulated stars. Use the mouse or an optional webcam to move the stars and paint effects. Every page load starts in Mouse mode with the webcam off.
 
 Previews show the [resting night sky](docs/night-sky.jpg) and [interactive effects](docs/interaction-preview.jpg). Milky Way photography by **ESO/S. Brunier**.
 
@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address Vite prints, normally `http://localhost:5173`. The browser needs WebGL 2 with graphics acceleration enabled. The app runs locally with its bundled image and dependencies.
+Open the local address Vite prints, normally `http://localhost:5173`, in Chrome with graphics acceleration and WebGL 2 enabled. Camera access requires localhost, a loopback address such as `127.0.0.1`, or HTTPS. The model is bundled with the repository. Vite serves the WebAssembly files from the pinned npm package and copies them into the production build. No separate model download or internet connection is needed after installation.
 
 To create and serve the production build, run
 
@@ -21,6 +21,26 @@ To create and serve the production build, run
 npm run build
 npm run preview
 ```
+
+## Try Camera Manual
+
+The [Camera Manual preview](docs/camera-manual.png) shows Nebula responding to a simulated camera. The preview uses a mirrored, scaled [OK Sign](https://commons.wikimedia.org/wiki/File:OK_Sign.jpg) by Steven H. Keys and [Keys Photography](http://www.keysphotography.com), with hand landmarks overlaid, under [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/). Milky Way photography by ESO/S. Brunier.
+
+1. In ordinary indoor light, face the open laptop and select **Camera Manual**. Click **Start Camera** and allow video access in Chrome. The app requests no microphone access.
+2. Move an open hand left, right, up and down in **Live preview**. The marked rectangle maps to the whole sky. Adjust the rectangle for a comfortable reach. **Mirror X** is on by default, so your hand moves like a reflection. Use **Invert Y** for an upside-down vertical axis.
+3. Click **Enable effects (G)** or press **G**. While the panel says **Preview only**, the camera tracks your hand and the sky stays calm.
+4. Try **Nebula** first with **4**. Separate your thumb and index finger until the panel says **Ready**. Bring their tips together, hold briefly and move your hand to paint a cloud. Separate your fingers to release. With two hands in view, only one controls the selected effect.
+5. Press **G** to disable effects, or **C** to stop the camera. Switching to **Mouse** can leave capture running. Use **Stop Camera** before leaving the app idle or going to sleep.
+
+Video and landmarks stay in memory on this device. The app saves only sky preferences and the interaction area and orientation. The camera and arm state always start off. See [model and runtime provenance](assets/ATTRIBUTION.md#mediapipe-hand-tracking) for asset sources, checksums and the worker's network restrictions.
+
+### Camera troubleshooting
+
+- **The preview follows my hand but nothing happens**. Click **Enable effects (G)** if you see **Preview only**. Switching windows, pausing and resetting turn effects off. Once enabled, open your fingers in the marked rectangle before pinching. With **Meteor**, a stationary pinch launches one meteor. Release and pinch again to launch another.
+- **Permission denied**. In Chrome, open site settings beside the address bar and allow Camera for the exact address you opened. In macOS, open System Settings → Privacy & Security → Camera and enable Chrome. Reopen Chrome if prompted and retry.
+- **Wrong camera or camera busy**. Select the built-in FaceTime camera in Chrome's camera settings, close other apps using it and try again. Chrome may withhold device names until permission is granted.
+- **Tracking lost or jittery**. Face a soft light, keep your wrist and fingertips visible and separate overlapping hands. A smaller interaction area requires less reach but magnifies small movements. The RGB camera needs light and may struggle in a dark bedroom.
+- **Tracking files unavailable**. Run `npm ci` and restart Vite. For a deployed production build, serve the entire `dist` directory, including `assets/mediapipe`. A camera error leaves the mouse available.
 
 ## Controls
 
@@ -32,17 +52,19 @@ The settings panel has live sliders for travel speed, star density, star size, s
 | Repulsion | Select Repulsion or press **2**, then hold and drag. A ripple pushes nearby stars outward. |
 | Meteor | Select Meteor or press **3**, then click for one meteor or drag for a limited stream. |
 | Nebula | Select Nebula or press **4**, then hold and drag to paint wisps that dissipate. |
+| Start or stop capture | **C** starts Camera Manual or stops the current stream. Starting the camera leaves effects disarmed. |
+| Enable or disable effects | **G** in Camera Manual toggles pinch input while tracking. Release your pinch before beginning another effect. |
 | Change travel speed | Scroll over the sky or use the Travel speed slider. |
 | Pause or resume | Click Pause/Resume or press **Space**. The view, twinkling, and effects freeze while paused. Settings still respond. |
 | Hide or show settings | Click the eye button to hide, or press **H** to toggle. The cursor also hides. |
 | Enter or exit fullscreen | Click Full screen or press **F**. **Escape** exits browser fullscreen. |
-| Restore defaults | Click Reset or press **R**. This also resumes playback, resets the camera and generated stars, and clears active effects. |
+| Restore defaults | Click Reset or press **R**. This resumes playback, restores the default viewpoint, star field and hand mapping, disarms interaction and clears effects. |
 
 Shortcuts leave a focused control’s normal keyboard behavior intact. Tab out of the controls or click the sky to use shortcuts again. Mouse effects start in the sky, release smoothly, and cancel when the window loses focus.
 
 ## Projection check
 
-Connect the projector by HDMI and configure it as an extended Mac display. Move the browser window to that display, hide the controls with **H**, then enter fullscreen with **F**. Check dark areas, star clarity, and all four effects from the intended viewing distance. **H** restores the panel, and **Escape** exits fullscreen. If the site fullscreen action is blocked, use the browser’s fullscreen command. The HDMI projector was unavailable for this implementation check. Apparent black levels and usable coverage depend on the projector and room.
+Connect the projector by HDMI and configure it as an extended Mac display. Keep the laptop open with its camera facing you. Move the browser window to the projector display, hide the controls with **H**, then enter fullscreen with **F**. Check dark areas, star clarity, and all four effects from the intended viewing distance. **H** restores the panel, and **Escape** exits fullscreen. If the site fullscreen action is blocked, use the browser’s fullscreen command. The HDMI projector was unavailable for this implementation check. The camera rectangle only maps hand motion to the viewport. Apparent black levels, coverage and projected geometry depend on the projector and room.
 
 ## How the scene works
 
@@ -53,6 +75,15 @@ Connect the projector by HDMI and configure it as an extended Mac display. Move 
 
 The default controls use 15% travel speed, 65% star density, 50% star size, 75% brightness, 60% Milky Way intensity, and 20% twinkling. The drawing buffer caps device pixel ratio at 1.5 and total pixels near 2.5 million to limit GPU work on high-resolution displays. Dark dust uses a locally filtered version of the same ESO panorama. It suppresses small bright points from the photograph while retaining the Milky Way’s dust lanes.
 
+### How hand tracking works
+
+- `src/perception/camera-source.ts` owns one video stream. It prefers 640 × 480 at 30 fps and uses the actual frame dimensions. It skips frames while inference is busy. Stopping closes the tracks, detaches the video and terminates the worker, including during startup.
+- `hand-detector.ts` and `detector.worker.ts` run a single MediaPipe Gesture Recognizer in VIDEO mode for up to two hands. The detector runs separately from the Three.js animation loop. The app processes landmark positions in 2D.
+- `hand-tracker.ts` associates hands by palm proximity and motion, using reliable handedness as a secondary cue. It smooths each palm and thumb–index midpoint separately. `coordinate-mapper.ts` applies orientation once and maps a rectangle covering the central 80% of each axis onto the full viewport. The camera preview uses the same transform. Stable IDs last only within a session.
+- `src/input/camera-provider.ts` uses the first eligible hand until tracking is lost. Gravity and Repulsion follow the palm. Meteor and Nebula follow the fingertip midpoint. The `manualPinch` thresholds compare the thumb–index gap with wrist-to-middle-knuckle length in image space. A ratio of 0.40 or above opens the fingers. A ratio of 0.25 or below for 80 ms starts a pinch. A closed-fist score of at least 0.60 vetoes activation. The tracker allows up to 130 ms of missing evidence for a hold and expires identities at 220 ms. Release and pinch again after loss, switching effects or editing controls.
+- `src/input/input-router.ts` passes samples from one provider into the existing effect engine. A stationary pinch launches a single meteor. To prevent fingertip jitter from launching another, the camera provider requires at least 0.025 viewport units of movement at a speed of at least 0.08 viewport units per second for follow-up samples. The existing meteor cooldown still applies. Pause, reset and focus loss disable camera effects. Focus loss and switching tabs suspend inference but may leave the camera indicator on. Use **Stop Camera** to release the device.
+- `src/ui/camera-controls.ts` and `tracking-preview.ts` handle setup, overlays and diagnostics. At 30 fps the camera can produce more frames than the detector can consume. A skipped frame is preferable to a growing delay. Processing time starts at the browser's video callback, so it excludes sensor and display delays.
+
 ## Verification
 
 ```sh
@@ -61,7 +92,33 @@ npm run typecheck
 npm run build
 ```
 
-Ten automated tests pass. They cover canvas-relative input, quick taps and cancellation, velocity limits, settings validation, background and star size persistence, resizing stars while paused, bounded forces and recovery, deterministic star reset, post-recycle travel, and particle pool expiry. Production compilation passes with Vite’s size advisory for the roughly 550 kB minified application bundle.
+The automated tests use simulated camera sessions and timestamped landmarks. They cover start and stop races, permission and model failure, frame scheduling, hand association, crossing, brief occlusion, calibration, velocity bounds, mouse input, settings, recovery, seeded stars and particle limits. They never require webcam access. Vite reports a size advisory for the main bundle. MediaPipe loads separately on camera startup.
+
+### Phase 2 measurements
+
+Tests used an Apple M3 Pro MacBook Pro (Mac15,6), macOS 26.6.2, hardware-accelerated headless Chrome 159.0.8154.59, 1920 × 1080 fullscreen, DPR 1, controls hidden. Before adding camera support, the current sky averaged 59.97 FPS over 25.6 seconds with 17 mouse drags. The tracking comparison below ran the production build at the mapping checkpoint for eight seconds per case. Chrome fed a simulated 640 × 480 stream at about 30 fps to the real float16 v1 MediaPipe model using the public [one-hand](https://storage.googleapis.com/mediapipe-assets/thumb_up.jpg) and [two-hand](https://storage.googleapis.com/mediapipe-assets/right_hands.jpg) test images.
+
+| Delegate | Hands | Render FPS | Inferences/s | Inference p50 / p95 (ms) | Video callback to result p50 / p95 (ms) | Skipped frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU | 1 | 59.86 | 21.62 | 32.5 / 38.5 | 33.9 / 40.2 | 70 |
+| GPU | 1 | 59.87 | 29.25 | 18.1 / 20.3 | 20.1 / 22.2 | 8 |
+| CPU | 2 | 59.82 | 28.85 | 28.8 / 31.4 | 29.9 / 32.4 | 12 |
+| GPU | 2 | 59.87 | 29.62 | 20.2 / 25.7 | 22.4 / 27.5 | 5 |
+
+GPU tracking is the default because it produced results sooner while maintaining render cadence. Startup may take several seconds while shaders compile. If GPU tracking fails the app retries once on CPU. A separate 70-second production run at the capture checkpoint with two simulated hands on CPU measured 59.98 render FPS and 29.23 inferences/s. Browser request monitoring saw only local reads. Shutdown ended the simulated track and terminated the worker.
+
+With Camera Manual integrated, a Chrome test moved and alternated the public thumb-up and OK Sign images. All four effects activated, moved and released. Across 268 active observations, video callback to first effect consumption measured 18.4 ms median and 52.7 ms p95, excluding the intentional pinch dwell. Input ended about 131 ms after replacing the hand with a blank image. A two-second active Nebula sample averaged 59.45 render FPS and 29.48 inferences/s. Browser checks also covered permission denial, unanswered prompts, model failures, disconnect, retry, stopping during initialization, editing controls, fullscreen, blur and switching to Mouse. These results measure the browser pipeline with simulated video. They cannot establish live gesture success rates, dim-room performance or camera-to-photon latency.
+
+### Live checks
+
+Manual pinch control was confirmed in a user test with the MacBook camera. The projector check and repeated gesture trials remain open. To repeat the checks in ordinary indoor lighting, follow these steps.
+
+1. Start the camera and check that the preview shows the laptop's view. Verify left, right, top and bottom reach. Briefly show a second hand and cross hands, watching for jumps.
+2. Try ten open–pinch–release cycles per effect. Count intentional activations, releases and any accidental activations. A useful initial goal is eight successful attempts in ten. Observe idle movement while disarmed and armed.
+3. Hold a pinch, move the active point outside the rectangle or hide your hand for half a second, then return still pinching. The effect should stop and wait for release and a new pinch. Repeat after pausing or switching apps and explicitly rearm.
+4. Hide controls and run fullscreen for several minutes. Check responsiveness and star clarity. Switch back to Mouse and confirm a drag works. Stop the camera and check that the indicator goes out when no other app or tab is using it.
+
+### Phase 1 reference
 
 For the original release, before Dark dust and the updated twinkling, an Apple M3 Pro MacBook Pro (Mac15,6, 18 GB) running hardware-accelerated headless Chrome 159.0.8154.59 ran for 180.8 seconds at a 1920 × 1080 drawing buffer and device pixel ratio 1, in DOM fullscreen with controls hidden. During 121 drags across the four effects, 10,848 measured animation-frame intervals averaged 60.00 FPS, with a 16.7 ms 95th percentile and zero intervals above 33.5 ms. The browser reported zero errors during the run. This measures requestAnimationFrame cadence in the test browser. The final tap-location correction followed the benchmark and left the rendering code unchanged.
 
